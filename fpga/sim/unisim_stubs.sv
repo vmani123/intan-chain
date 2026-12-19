@@ -1,5 +1,6 @@
 // ============================================================================
-// unisim_stubs.sv -- just enough of IBUF, BUFG and MMCME2_BASE for Icarus.
+// unisim_stubs.sv -- just enough of IBUF, BUFG, MMCME2_BASE and the
+// differential and three-state I/O buffers for Icarus.
 // Simulation only; never read by Vivado, which has the real primitives.
 // ----------------------------------------------------------------------------
 // The board tops are the only files that instantiate vendor primitives. These
@@ -82,6 +83,22 @@ module MMCME2_BASE #(
             if (run) LOCKED = 1'b1;
         end
     end
+endmodule
+
+// Differential and three-state buffers, for the Rev1 board top. T high is
+// high impedance, as on the real IOBUF.
+module IBUFDS (input wire I, input wire IB, output wire O);
+    assign O = I;
+endmodule
+
+module OBUFDS (input wire I, output wire O, output wire OB);
+    assign O  = I;
+    assign OB = ~I;
+endmodule
+
+module IOBUF (input wire I, input wire T, output wire O, inout wire IO);
+    assign IO = T ? 1'bz : I;
+    assign O  = IO;
 endmodule
 
 `default_nettype wire

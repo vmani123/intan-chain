@@ -1,5 +1,5 @@
 # intan-chain -- everything runnable with no hardware is behind `make check`.
-.PHONY: all check contract check-contract vectors sim host-test lint clean help bit bit-headstage bit-chain bit-rx bit-rx-boolean bit-emu prog
+.PHONY: all check contract check-contract pins check-pins pincheck-rev1 vectors sim host-test lint clean help bit bit-headstage bit-chain bit-rx bit-rx-boolean bit-emu prog
 
 # Vivado must be on PATH (source <Vivado>/settings64.sh), or pass VIVADO=/path/to/vivado.
 VIVADO ?= vivado
@@ -15,6 +15,9 @@ help:
 	@echo "make contract       regenerate the C header and Python module from CONTRACTS.md"
 	@echo "make check-contract fail if those generated files are stale"
 	@echo "make vectors        regenerate the golden pattern vectors for the RTL testbench"
+	@echo "make pins           regenerate the Rev1 board XDC and pin map from the layout netlist table"
+	@echo "make check-pins     fail if those generated files are stale"
+	@echo "make pincheck-rev1  Rev1 board: have Vivado judge every pin assignment -> fpga/vivado/build/pincheck_rev1/pincheck_summary.txt"
 	@echo "make sim            FPGA testbenches only (Icarus Verilog)"
 	@echo "make host-test      host Python tests only (pytest)"
 	@echo "make bit-headstage  receiver -> real RHD2164s on Pmod JA, Arty S7-25 -> fpga/bitstreams/headstage_arty_s7_25[_divN].bit"
@@ -30,7 +33,7 @@ help:
 
 # The whole no-hardware gate, in dependency order: the contract first, because
 # a stale generated file makes every other failure a red herring.
-check: check-contract host-test sim
+check: check-contract check-pins host-test sim
 	@echo
 	@echo "=== all no-hardware checks passed ==="
 
@@ -39,6 +42,17 @@ contract:
 
 check-contract:
 	python3 tools/gen_contract.py --check
+
+pins:
+	python3 tools/gen_rev1_pins.py
+
+check-pins:
+	python3 tools/gen_rev1_pins.py --check
+
+# Not a bitstream build: it answers "are these pin assignments legal?" and
+# exits non-zero if Vivado says no.
+pincheck-rev1:
+	mkdir -p $(VIVADO_DIR) && cd $(VIVADO_DIR) && $(VIVADO) -mode batch -nojournal -log pincheck_rev1.log -source ../pincheck_rev1.tcl
 
 vectors:
 	python3 tools/gen_pattern_vectors.py

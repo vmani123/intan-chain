@@ -103,10 +103,15 @@ run_tb tb_headstage_arty_s7_25 \
     fpga/rtl/rx/rx_top.sv fpga/rtl/gen/pattern_gen.sv \
     $RTL_RX $EMU
 
+# The Rev1 board's pin-check top: every output idle, every shared pin released.
+run_tb tb_hdemg_rev1_pincheck \
+    fpga/sim/tb_hdemg_rev1_pincheck.sv \
+    fpga/sim/unisim_stubs.sv fpga/boards/hdemg_rev1_pincheck_top.sv
+
 echo
 echo "############################################################"
 for i in "${!names[@]}"; do
-    printf '## %-20s %s\n' "${names[$i]}" "${results[$i]}"
+    printf '## %-24s %s\n' "${names[$i]}" "${results[$i]}"
 done
 echo "############################################################"
 
