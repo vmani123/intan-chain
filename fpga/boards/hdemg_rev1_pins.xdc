@@ -17,40 +17,40 @@ set_property BITSTREAM.CONFIG.SPI_BUSWIDTH 4  [current_design]
 set_property BITSTREAM.GENERAL.COMPRESS TRUE  [current_design]
 
 ## AFE port A
-set_property -dict {PACKAGE_PIN L4  IOSTANDARD LVDS_25} [get_ports {afe_csn_n[0]}]       ;# CS_A_N
-set_property -dict {PACKAGE_PIN K4  IOSTANDARD LVDS_25} [get_ports {afe_csn_p[0]}]       ;# CS_A_P
-set_property -dict {PACKAGE_PIN L6  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso1_n[0]}] ;# MISO1_A_N
-set_property -dict {PACKAGE_PIN K6  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso1_p[0]}] ;# MISO1_A_P
-set_property -dict {PACKAGE_PIN M4  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso2_n[0]}] ;# MISO2_A_N
-set_property -dict {PACKAGE_PIN L5  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso2_p[0]}] ;# MISO2_A_P
-set_property -dict {PACKAGE_PIN L1  IOSTANDARD LVDS_25} [get_ports {afe_mosi_n[0]}]      ;# MOSI_A_N
-set_property -dict {PACKAGE_PIN K1  IOSTANDARD LVDS_25} [get_ports {afe_mosi_p[0]}]      ;# MOSI_A_P
-set_property -dict {PACKAGE_PIN K2  IOSTANDARD LVDS_25} [get_ports {afe_sclk_n[0]}]      ;# SCLK_A_N
-set_property -dict {PACKAGE_PIN K3  IOSTANDARD LVDS_25} [get_ports {afe_sclk_p[0]}]      ;# SCLK_A_P
+set_property -dict {PACKAGE_PIN M2  IOSTANDARD LVDS_25} [get_ports {afe_csn_n[0]}]       ;# CS_A_N
+set_property -dict {PACKAGE_PIN M3  IOSTANDARD LVDS_25} [get_ports {afe_csn_p[0]}]       ;# CS_A_P
+set_property -dict {PACKAGE_PIN N4  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso1_n[0]}] ;# MISO1_A_N
+set_property -dict {PACKAGE_PIN N5  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso1_p[0]}] ;# MISO1_A_P
+set_property -dict {PACKAGE_PIN P1  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso2_n[0]}] ;# MISO2_A_N
+set_property -dict {PACKAGE_PIN P2  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso2_p[0]}] ;# MISO2_A_P
+set_property -dict {PACKAGE_PIN N2  IOSTANDARD LVDS_25} [get_ports {afe_mosi_n[0]}]      ;# MOSI_A_N
+set_property -dict {PACKAGE_PIN N3  IOSTANDARD LVDS_25} [get_ports {afe_mosi_p[0]}]      ;# MOSI_A_P
+set_property -dict {PACKAGE_PIN N1  IOSTANDARD LVDS_25} [get_ports {afe_sclk_n[0]}]      ;# SCLK_A_N
+set_property -dict {PACKAGE_PIN M1  IOSTANDARD LVDS_25} [get_ports {afe_sclk_p[0]}]      ;# SCLK_A_P
 
 ## AFE port B
-set_property -dict {PACKAGE_PIN M2  IOSTANDARD LVDS_25} [get_ports {afe_csn_n[1]}]       ;# CS_B_N
-set_property -dict {PACKAGE_PIN M3  IOSTANDARD LVDS_25} [get_ports {afe_csn_p[1]}]       ;# CS_B_P
-set_property -dict {PACKAGE_PIN N4  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso1_n[1]}] ;# MISO1_B_N
-set_property -dict {PACKAGE_PIN N5  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso1_p[1]}] ;# MISO1_B_P
-set_property -dict {PACKAGE_PIN P1  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso2_n[1]}] ;# MISO2_B_N
-set_property -dict {PACKAGE_PIN P2  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso2_p[1]}] ;# MISO2_B_P
-set_property -dict {PACKAGE_PIN N2  IOSTANDARD LVDS_25} [get_ports {afe_mosi_n[1]}]      ;# MOSI_B_N
-set_property -dict {PACKAGE_PIN N3  IOSTANDARD LVDS_25} [get_ports {afe_mosi_p[1]}]      ;# MOSI_B_P
-set_property -dict {PACKAGE_PIN N1  IOSTANDARD LVDS_25} [get_ports {afe_sclk_n[1]}]      ;# SCLK_B_N
-set_property -dict {PACKAGE_PIN M1  IOSTANDARD LVDS_25} [get_ports {afe_sclk_p[1]}]      ;# SCLK_B_P
+set_property -dict {PACKAGE_PIN R1  IOSTANDARD LVDS_25} [get_ports {afe_csn_n[1]}]       ;# CS_B_N
+set_property -dict {PACKAGE_PIN R2  IOSTANDARD LVDS_25} [get_ports {afe_csn_p[1]}]       ;# CS_B_P
+set_property -dict {PACKAGE_PIN U2  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso1_n[1]}] ;# MISO1_B_N
+set_property -dict {PACKAGE_PIN U3  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso1_p[1]}] ;# MISO1_B_P
+set_property -dict {PACKAGE_PIN V2  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso2_n[1]}] ;# MISO2_B_N
+set_property -dict {PACKAGE_PIN V3  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso2_p[1]}] ;# MISO2_B_P
+set_property -dict {PACKAGE_PIN U1  IOSTANDARD LVDS_25} [get_ports {afe_mosi_n[1]}]      ;# MOSI_B_N
+set_property -dict {PACKAGE_PIN T1  IOSTANDARD LVDS_25} [get_ports {afe_mosi_p[1]}]      ;# MOSI_B_P
+set_property -dict {PACKAGE_PIN T2  IOSTANDARD LVDS_25} [get_ports {afe_sclk_n[1]}]      ;# SCLK_B_N
+set_property -dict {PACKAGE_PIN R3  IOSTANDARD LVDS_25} [get_ports {afe_sclk_p[1]}]      ;# SCLK_B_P
 
 ## AFE port C
-set_property -dict {PACKAGE_PIN R1  IOSTANDARD LVDS_25} [get_ports {afe_csn_n[2]}]       ;# CS_C_N
-set_property -dict {PACKAGE_PIN R2  IOSTANDARD LVDS_25} [get_ports {afe_csn_p[2]}]       ;# CS_C_P
-set_property -dict {PACKAGE_PIN U2  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso1_n[2]}] ;# MISO1_C_N
-set_property -dict {PACKAGE_PIN U3  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso1_p[2]}] ;# MISO1_C_P
-set_property -dict {PACKAGE_PIN V2  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso2_n[2]}] ;# MISO2_C_N
-set_property -dict {PACKAGE_PIN V3  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso2_p[2]}] ;# MISO2_C_P
-set_property -dict {PACKAGE_PIN U1  IOSTANDARD LVDS_25} [get_ports {afe_mosi_n[2]}]      ;# MOSI_C_N
-set_property -dict {PACKAGE_PIN T1  IOSTANDARD LVDS_25} [get_ports {afe_mosi_p[2]}]      ;# MOSI_C_P
-set_property -dict {PACKAGE_PIN T2  IOSTANDARD LVDS_25} [get_ports {afe_sclk_n[2]}]      ;# SCLK_C_N
-set_property -dict {PACKAGE_PIN R3  IOSTANDARD LVDS_25} [get_ports {afe_sclk_p[2]}]      ;# SCLK_C_P
+set_property -dict {PACKAGE_PIN L4  IOSTANDARD LVDS_25} [get_ports {afe_csn_n[2]}]       ;# CS_C_N
+set_property -dict {PACKAGE_PIN K4  IOSTANDARD LVDS_25} [get_ports {afe_csn_p[2]}]       ;# CS_C_P
+set_property -dict {PACKAGE_PIN L6  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso1_n[2]}] ;# MISO1_C_N
+set_property -dict {PACKAGE_PIN K6  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso1_p[2]}] ;# MISO1_C_P
+set_property -dict {PACKAGE_PIN M4  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso2_n[2]}] ;# MISO2_C_N
+set_property -dict {PACKAGE_PIN L5  IOSTANDARD LVDS_25 DIFF_TERM TRUE} [get_ports {afe_miso2_p[2]}] ;# MISO2_C_P
+set_property -dict {PACKAGE_PIN L1  IOSTANDARD LVDS_25} [get_ports {afe_mosi_n[2]}]      ;# MOSI_C_N
+set_property -dict {PACKAGE_PIN K1  IOSTANDARD LVDS_25} [get_ports {afe_mosi_p[2]}]      ;# MOSI_C_P
+set_property -dict {PACKAGE_PIN K2  IOSTANDARD LVDS_25} [get_ports {afe_sclk_n[2]}]      ;# SCLK_C_N
+set_property -dict {PACKAGE_PIN K3  IOSTANDARD LVDS_25} [get_ports {afe_sclk_p[2]}]      ;# SCLK_C_P
 
 ## AFE port D
 set_property -dict {PACKAGE_PIN V4  IOSTANDARD LVDS_25} [get_ports {afe_csn_n[3]}]       ;# CS_D_N
@@ -157,7 +157,7 @@ set_property -dict {PACKAGE_PIN F15 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports 
 set_property -dict {PACKAGE_PIN G13 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {buf_io[1]}] ;# BUF_IO1
 set_property -dict {PACKAGE_PIN H13 IOSTANDARD LVCMOS33} [get_ports {buf_io[2]}]         ;# BUF_IO2
 set_property -dict {PACKAGE_PIN H14 IOSTANDARD LVCMOS33} [get_ports {buf_io[3]}]         ;# BUF_IO3
-set_property -dict {PACKAGE_PIN J15 IOSTANDARD LVCMOS33} [get_ports {buf_cs_n[1]}]       ;# BUF_CS2, second PSRAM chip select; read from the schematic PDF of 2026-12-26; pending a netlist export
+set_property -dict {PACKAGE_PIN J15 IOSTANDARD LVCMOS33} [get_ports {buf_cs_n[1]}]       ;# BUF_CS2
 
 ## USB UART (CP2105 SCI)
 set_property -dict {PACKAGE_PIN A14 IOSTANDARD LVCMOS33} [get_ports {uart_rx}]           ;# FPGA_UART_RX

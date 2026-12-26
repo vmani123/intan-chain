@@ -2,10 +2,17 @@
 
 Only the desktop session edits this file. States are defined in `../PLAN.md`.
 
+**READ FIRST (26 Dec, 18:10 EST): the headstage pins were out of date and are corrected.**
+On the board, connectors A, B and C sit on different FPGA balls than our pin table said:
+the balls we called port A carry connector **C**, B's carry **A**, C's carry **B**. It is a
+deliberate swap by the layout, in schematic and layout alike, made on 25 Dec after our
+table was exported. Port D and all other pins agree. The three generated pin files are new;
+**every bitstream built before this commit has A, B and C mixed up.** Details in item 29.
+
 | ID | Package | State |
 |---|---|---|
 | D0 | What the machine has | done |
-| DA | Altium check | (2) pin check **done, PASS, 110 ports**; (1), (3), (4) **blocked until the owner is awake**, see below |
+| DA | Altium check | (1) fresh pin table from the newest Altium version **in: 30 headstage pins changed**; (2) pin check in Vivado is being run on it; (3), (4) item 29 |
 | D1 | `sd_spi_writer` and card model | **vivado-clean** (187 checks, 24 mutations caught, reviewed, 0.743 ns) |
 | D2 | `sens_reader`, script table and chip models | **vivado-clean** (83 checks, 18 mutations caught, reviewed, 0.920 ns) |
 | D3 | Vivado scripts: `ooc_rev1.tcl`, `build_rev1.tcl` | done, in use |
@@ -209,6 +216,29 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
    1, not 3.
 28. **GitHub's `fpga simulation` is green** on 293d520 and 9430c97, every bench under
    Icarus 12. Only `host python tests` is red (numpy, item 11).
+
+29. **DA: read from the Altium files themselves** (owner's approval, read-only). Version
+   86e834f of the project, the newest, six versions after the one open on the owner's PC.
+   The table comes from the pads and nets of the board file; the schematic agrees on every
+   ball I compared by hand (CS of all four ports, `BUF_CS2`).
+   - 324 balls read, all 126 rows of the table found, no signal ball that is missing in it.
+     96 rows agree, the 30 of ports A, B and C are rotated (top of this file).
+     `hdemg_rev1_netlist_additions.csv` is gone: the export now carries `BUF_CS2` on J15.
+   - *Your five questions in `BOARD.md`:* (1) J15 yes, and what moved is above. (2) All ten
+     ESP lines are on the module pins you list. (3) R23 `SDIO_D1`, R25 `QSPI_D0`, R26
+     `QSPI_CS`, R27 `SDIO_D3`, R30 `SDIO_D2`, as you assumed. (4) **Not answerable from the
+     project**: the socket's detect pin goes to `SD_CD` and nothing says which way it
+     switches; sockets of this kind exist both ways. `BRINGUP.md` step 6 finds out.
+     (5) `ESP_READY` has 33 ohm in series (R1) and a test point, no pull.
+   - New on the board: 33 ohm in series in `FPGA_QSPI_CLK` (R88). No effect here.
+   - Configuration straps: M2 M1 M0 = 0 0 1, start from the SPI flash. Right.
+   - Port switch: position 1 = A to 4 = D, high = on. Connectors: A J19, B J20, C J22, D J23.
+30. **`numpy` is in `host/requirements.txt`**, with the owner's yes. 231 host tests pass
+   here with it. `test_a_failing_link_poll_does_not_stop_acquisition` failed once in five
+   runs: it looks at the error text before the thread has had time to write it.
+31. **The owner wants the unused headstage ports switched off** (item 16). **Desktop takes
+   it:** `port_sel.sv`, the top, `tb_rev1_port_sel.sv`, `tb_rev1_top.sv` and the stub for
+   `OBUFTDS`. Please leave those five alone until I say it is in.
 
 ## Not finished, only simulated, or still assumed
 

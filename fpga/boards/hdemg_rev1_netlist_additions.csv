@@ -1,2 +1,0 @@
-Group,Signal (net),Ball,Xilinx pin name,Bank,Bank voltage,I/O standard,Note
-PSRAM buffer,BUF_CS2,J15,IO_L23N_T3_15,15,3.3 V,LVCMOS33,second PSRAM chip select; read from the schematic PDF of 2026-12-26; pending a netlist export
