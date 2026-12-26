@@ -129,7 +129,14 @@ module tb_rev1_port_sel;
     end
 
     // Expected port for switch value 0..15, written out, not computed.
-    int exp_sw [0:15] = '{0, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0};
+    // (One assignment per entry: Icarus 12 cannot assign a whole array.)
+    int exp_sw [0:15];
+    initial begin
+        exp_sw[0]  = 0; exp_sw[1]  = 0; exp_sw[2]  = 1; exp_sw[3]  = 0;
+        exp_sw[4]  = 2; exp_sw[5]  = 0; exp_sw[6]  = 1; exp_sw[7]  = 0;
+        exp_sw[8]  = 3; exp_sw[9]  = 0; exp_sw[10] = 1; exp_sw[11] = 0;
+        exp_sw[12] = 2; exp_sw[13] = 0; exp_sw[14] = 1; exp_sw[15] = 0;
+    end
 
     integer n, k, j, i, bad;
     bit     ok, ok2;

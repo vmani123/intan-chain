@@ -115,7 +115,7 @@ module tb_rev1_rec_mux;
     integer long_pauses = 0;
 
     function automatic integer rnd(input integer n);
-        rnd = $urandom(seed) % n;
+        rnd = {$random(seed)} % n;     // $random: Vivado's $random(seed) never moves the seed
     endfunction
 
     function automatic [7:0] pbyte(input integer src, input integer rec, input integer n);
@@ -133,13 +133,13 @@ module tb_rev1_rec_mux;
                 0: begin
                     q_type[a]  = rnd(2) ? 8'd2 : 8'd0;
                     q_flags[a] = rnd(8);
-                    q_nch[a]   = $urandom(seed);
+                    q_nch[a]   = $random(seed);
                 end
                 1: begin q_type[a] = 8'd3; q_flags[a] = 8'd0; q_nch[a] = dev[15:0]; end
                 2: begin q_type[a] = 8'd4; q_flags[a] = 8'd0; q_nch[a] = 16'd0; end
                 default: begin q_type[a] = 8'd5; q_flags[a] = 8'd0; q_nch[a] = 16'd0; end
             endcase
-            q_tcap[a]  = $urandom(seed);
+            q_tcap[a]  = $random(seed);
             q_plen[a]  = plen;
             q_pause[a] = pause;
             q_gap[a]   = gap;
@@ -200,13 +200,13 @@ module tb_rev1_rec_mux;
 
             if (st[i] == S_IDLE) begin
                 s_req[i]           = 1'b0;
-                s_type [i*8  +: 8]  = $urandom(seed);
-                s_flags[i*8  +: 8]  = $urandom(seed);
-                s_nch  [i*16 +: 16] = $urandom(seed);
-                s_tcap [i*32 +: 32] = $urandom(seed);
-                s_plen [i*9  +: 9]  = $urandom(seed);
-                s_valid[i]          = $urandom(seed);
-                s_data [i*8  +: 8]  = $urandom(seed);
+                s_type [i*8  +: 8]  = $random(seed);
+                s_flags[i*8  +: 8]  = $random(seed);
+                s_nch  [i*16 +: 16] = $random(seed);
+                s_tcap [i*32 +: 32] = $random(seed);
+                s_plen [i*9  +: 9]  = $random(seed);
+                s_valid[i]          = $random(seed);
+                s_data [i*8  +: 8]  = $random(seed);
             end else begin
                 if (st[i] == S_REQ) s_req[i] = 1'b1;
                 s_type [i*8  +: 8]  = o_type[i];
@@ -215,21 +215,21 @@ module tb_rev1_rec_mux;
                 s_tcap [i*32 +: 32] = o_tcap[i];
                 s_plen [i*9  +: 9]  = o_plen[i];
                 if (st[i] == S_SEND && o_scram[i]) begin
-                    s_type [i*8  +: 8]  = $urandom(seed);
-                    s_flags[i*8  +: 8]  = $urandom(seed);
-                    s_nch  [i*16 +: 16] = $urandom(seed);
-                    s_tcap [i*32 +: 32] = $urandom(seed);
-                    s_plen [i*9  +: 9]  = $urandom(seed);
+                    s_type [i*8  +: 8]  = $random(seed);
+                    s_flags[i*8  +: 8]  = $random(seed);
+                    s_nch  [i*16 +: 16] = $random(seed);
+                    s_tcap [i*32 +: 32] = $random(seed);
+                    s_plen [i*9  +: 9]  = $random(seed);
                 end
 
                 if (o_long[i] && k[i] == 101) begin
                     hold[i] = 1000; o_long[i] = 1'b0; long_pauses = long_pauses + 1;
                 end
-                if (o_plen[i] == 0)   s_valid[i] = $urandom(seed);
+                if (o_plen[i] == 0)   s_valid[i] = $random(seed);
                 else if (hold[i] > 0) begin s_valid[i] = 1'b0; hold[i] = hold[i] - 1; end
                 else                  s_valid[i] = (rnd(8) >= o_pause[i]);
                 if (s_valid[i] && o_plen[i] != 0) s_data[i*8 +: 8] = pbyte(i, o_recno[i], k[i]);
-                else                              s_data[i*8 +: 8] = $urandom(seed);
+                else                              s_data[i*8 +: 8] = $random(seed);
             end
         end
     end

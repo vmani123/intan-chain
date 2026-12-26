@@ -219,8 +219,10 @@ module tb_rev1_ctrl_ext;
         s = "";
         done = 1'b0;
         while (!done) begin
-            while (tx[sel] !== 1'b1) @(tx[sel]);
-            while (tx[sel] !== 1'b0) @(tx[sel]);        // start bit
+            // @(tx), not @(tx[sel]): Vivado's elaborator hangs on an event
+            // with a run-time index. The loops test the one line they want.
+            while (tx[sel] !== 1'b1) @(tx);
+            while (tx[sel] !== 1'b0) @(tx);             // start bit
             #(BIT_NS * 1.5);
             for (int i = 0; i < 8; i++) begin
                 b[i] = tx[sel];

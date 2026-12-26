@@ -89,7 +89,7 @@ A tick is one period of the 96 MHz clock. Field names are the port names of
 | `54` | `LINK_CTRL` | RW | `00000605` | 3:0 | `xfer_recs` | live records per transfer; 1 = lowest delay. 0 is stored as 1. Reset 5 |
 |  |  | RW |  | 4 | `xfer_fixed` | 1: pad every transfer to 1,420 bytes |
 |  |  | RW |  | 15:8 | `qspi_div` | ESP bus clock = 96 MHz / (2 x this). 0 and 1 are stored as 2. Reset 6 |
-| `55` | `XFER_TIMEOUT` | RW | `00075300` = 480,000 ticks (5 ms) | 31:0 | `xfer_timeout` | ticks after which a part-filled transfer goes out |
+| `55` | `XFER_TIMEOUT` | RW | `00075300` = 480,000 ticks (5 ms) | 31:0 | `xfer_timeout` | ticks after which a part-filled transfer goes out. 0 = never: a part-filled transfer then waits until later records fill it, the tail of a backfill included |
 | `56` | `XFERS_SENT` | RO |  | 31:0 | `xfers_sent` | transfers sent |
 | `57` | `RECS_LIVE` | RO |  | 31:0 | `recs_live` | live records sent |
 | `58` | `RECS_BACKFILL` | RO |  | 31:0 | `recs_backfill` | backfill records sent |

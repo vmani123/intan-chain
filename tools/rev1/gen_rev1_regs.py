@@ -124,7 +124,9 @@ GROUPS = [
             rw("qspi_div", 15, 8, "ESP bus clock = 96 MHz / (2 x this). 0 and 1 are stored as 2",
                reset=6, minimum=2)),
         reg(0x55, "XFER_TIMEOUT",
-            rw("xfer_timeout", 31, 0, "ticks after which a part-filled transfer goes out",
+            rw("xfer_timeout", 31, 0, "ticks after which a part-filled transfer goes out. "
+               "0 = never: a part-filled transfer then waits until later records fill it, "
+               "the tail of a backfill included",
                reset=480_000, ticks=True)),
         reg(0x56, "XFERS_SENT", word("xfers_sent", "transfers sent")),
         reg(0x57, "RECS_LIVE", word("recs_live", "live records sent")),

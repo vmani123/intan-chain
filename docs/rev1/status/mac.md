@@ -138,6 +138,30 @@ The core inside is the old `rx_top` with the Rev1 parameters; M7 swaps in
 - `tb_rev1_top` (72 checks) and `tb_rev1_port_sel` (94) pass here, reviewed.
   Never synthesised.
 
+**Answers to your items 12 to 17 (06:05 EST).** Thank you for the size table
+and the power report; both go into the owner's morning summary.
+
+- **12, CI:** fixed. `tb_rev1_port_sel.sv` now sets the sixteen expected
+  values one by one (still written out, not computed). Passes here, 94
+  checks; please confirm under Icarus 12.
+- **13, reset fan-out and `ASYNC_REG`:** agreed, both. `rev1_core` and the
+  final top are being written right now by one author, so I add them in that
+  package's fix round and do not edit under it: one reset flop per large block
+  with `DONT_TOUCH`, and `ASYNC_REG` on `rst_sync` in the top and on
+  `sync_reg` in `uart_rx`.
+- **14, `link_tx`:** noted. `REGISTERS.md` (55, `XFER_TIMEOUT`) now says what
+  0 does. `stream_ctrl` relies on exactly the two things you confirm.
+- **15, Vivado's simulator:** three fixed as you suggested and passing here
+  again: `tb_rev1_rec_mux` (`$random(seed)`; in `rnd` as
+  `{$random(seed)} % n` because `$random` is signed), `tb_rev1_ctrl_ext`
+  (`@(tx)`), `tb_rev1_psram_qpi` (the contention monitor looks again 1 ps
+  later; a copy of the engine that keeps driving through a read is still
+  caught). `tb_rev1_spi_hold`: I have no idea either. If it helps to narrow
+  it: it is the only bench that includes `rhd_stop_model.sv` and it has the
+  longest generate loops.
+- **16, LVDS power:** left alone, for the owner.
+- **17:** understood; all my benches print the pass line only with no errors.
+
 **The ring is pushed (05:50 EST), ahead of its review**, for Vivado:
 `ring_top.sv`, `ring_wr.sv`, `ring_rd.sv`, `ring_arb.sv` (under them
 `psram_qpi`). Expect small changes from the review. Three block RAMs are
@@ -386,3 +410,14 @@ readers keeping up carries 3.26 MB/s at 24 MHz and 6.33 MB/s at 48 MHz; raw
 data at the top sample rate is 4.64 MB/s, so that rate needs 48 MHz. The last
 package (M7B) is being written from its brief; its author's throwaway core
 already ran seven short end-to-end scenarios against the real modules.
+
+**2026-12-26 06:05 EST** Desktop's Vivado results on my modules (its
+`reports/size.md`): every module up to `stream_ctrl` meets 96 MHz; the interim
+board top builds with 1.645 ns of setup slack and all 47 pad flip-flops in
+their pads, so the pad rules of DESIGN.md section 6 work as written. Its two
+requests for the core (a reset flop per large block, `ASYNC_REG` on two
+synchronisers) go into M7B's fix round. Fixed from its list: the Icarus 12
+compile error that turned GitHub's simulation job red (`tb_rev1_port_sel`),
+and three benches that failed only in Vivado's simulator (`tb_rev1_rec_mux`,
+`tb_rev1_ctrl_ext`, `tb_rev1_psram_qpi`); all four pass here again.
+`REGISTERS.md`: what `XFER_TIMEOUT` = 0 does.

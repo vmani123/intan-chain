@@ -289,9 +289,14 @@ module psram_rig #(
         we_q = we; fast_q = fast; len_q = len; phase_q = rd_phase;
     end
 
+    // Looked at again 1 ps later: two drivers that swap in the same instant
+    // overlap for zero time in Vivado's simulator, which is not contention.
     always @(p_dq_oe or u_m0.driving or u_m1.driving)
-        if (p_dq_oe === 1'b1 && (u_m0.driving === 1'b1 || u_m1.driving === 1'b1))
-            v_contend = v_contend + 1;
+        if (p_dq_oe === 1'b1 && (u_m0.driving === 1'b1 || u_m1.driving === 1'b1)) begin
+            #0.001;
+            if (p_dq_oe === 1'b1 && (u_m0.driving === 1'b1 || u_m1.driving === 1'b1))
+                v_contend = v_contend + 1;
+        end
 
     task check_monitors;
         begin
