@@ -686,3 +686,16 @@ obvious breakages are caught. GitHub's simulation job is green under Icarus
 descriptor-limit case. This machine was idle from about 09:36 to 10:33, so
 my own full run of the 27 manifests is late and its last bench will hit its
 time limit; I rerun that one.
+
+**2026-12-26 10:49 EST** **Full run, my own, in a private build folder: all 27
+Rev1 manifests pass** (tree 7a571b5; the last bench was not cut off after
+all), and the eight old testbenches pass on the present tree (`REV1_SKIP=1
+./fpga/sim/run_sim.sh`, 8 of 8). Generators up to date (`gen_contract.py`,
+`gen_rev1_pins.py`: 126 nets, 110 user ports; `gen_rev1_regs.py`); the
+self-tests of `record.py`, `codec_ref.py` (and its vectors), `check_e2e.py`,
+`check_ring.py`, `check_link.py`, `check_stream_ctrl.py`, `backchan.py` pass;
+`check_top_ports.py` matches 110 pins. Since that tree: `tb_rev1_core.sv`
+gained the diagnostic list and the link-check registers through the core
+(scenario `raw` 26 checks, run twice here; the three connections the
+desktop found unguarded now fail when cut). Still open: the ring's
+descriptor-limit case, being written.
