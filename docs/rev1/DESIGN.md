@@ -850,6 +850,23 @@ codec the public data sets average 1.52 times less.
 | Link to the ESP at 8 MHz, four lines | under 4 MB/s on the wire, less after gaps | fine at the design rate; the radio beyond it is the narrowest part of all |
 | Card at 12 MHz, one line | under 1.5 MB/s | fine at the design rate; cannot record raw data at 8,100 samples/s or more. 24 MHz (`FAST_DIV` 2) is not an option on the board: 1.7 ns would be left for traces and socket (`reports/pads.md`) |
 
+**Delay inside the FPGA.** Measured in simulation (`tb_rev1_core_latency`,
+10 to 15 records per case), from the tick a sample is captured (`t_cap`) to
+the end of the transfer that carries it, at 2,000 samples/s, an 8 MHz link
+and the 5 ms transfer timeout. FPGA share only: the ESP, the radio and the
+PC come on top.
+
+| Records per transfer (`xfer_recs`) | Raw: median, most | Coded: median, most |
+|---|---|---|
+| 1 | 83 us, 83 us | 52 us, 91 us |
+| 5 (the reset value) | 1.37 ms, 2.37 ms | 1.19 ms, 2.24 ms |
+
+With one record per transfer the FPGA uses under 0.1 ms of the 5 ms budget.
+With five, a record waits for the four after it: that wait is the whole
+figure, and it is a setting (`LINK_CTRL`), traded against the ESP's cost per
+transfer. The codec adds about 5 us before the transfer and saves more than
+that in its length.
+
 Not built, noted by the last package's author: the link, card and sensor
 counters can only be zeroed by a reset; PSRAM start-up runs once, so a chip
 that failed its identity check is not retried until the reset button.
