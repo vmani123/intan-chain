@@ -44,19 +44,20 @@ they change.
 | `fpga/boards/hdemg_rev1_top.sv` | change: block 2 only, one parameter, the header text |
 | `fpga/sim/tb_rev1_core.sv` | new; more files `tb_rev1_core_*.sv` if split |
 | `fpga/sim/tb_rev1_top.sv` | change (5.5) |
-| `fpga/sim/rev1/tb_rev1_core*.f` | new, seven manifests (5.4) |
+| `fpga/sim/tb_rev1_core_wiring.sv` | new: every connection inside the core (5.7) |
+| `fpga/sim/rev1/tb_rev1_core*.f` | new, eight manifests (5.4, 5.7) |
 | `fpga/sim/rev1/tb_rev1_top.f` | change (5.5) |
 | `tools/rev1/check_e2e.py` | new, standard library |
 | `tools/rev1/gen_rev1_regs.py`, its three generated files, `fpga/rtl/rev1/rev1_regs.sv` | additive changes only, and only if needed. **This brief needs none.** If you do change them, rerun `tb_rev1_regs` |
 
 ### Ground rules (binding)
 
-- The repository working copy is /Users/th3vik/Desktop/Research/HDEMG_PCB_WORK/BASIC_INTAN_CHAIN_CODE/intan-chain/.claude/worktrees/rev1-board . Run every command from that directory. Never cd to any other checkout of this repository.
+- Work in the repository working copy you were given. Run every command from that directory. Never cd to any other checkout of this repository.
 - Do not run any git command that changes anything (no add, commit, stash, checkout, restore, reset, clean, pull, push). "git status" and "git diff" are fine. The coordinator commits.
 - Create or edit only the files listed under "Your files" (the table above). Other agents are editing other files in this same directory at the same time. If you think a file outside your list must change, do not change it: say so in your final answer.
 - Never touch anything under esp/ or host/, nor CONTRACTS.md, docs/rev1/DESIGN.md, HANDOFF.md, PLAN.md, BOARD.md, docs/rev1/datasheets/, docs/rev1/status/.
 - No network, no downloads, no connections to other machines.
-- Scratch files (experiments, mutated copies, logs) go in /private/tmp/claude-501/s/929306623505/scratchpad/agents/M7B/ (create it), never in the repository.
+- Scratch files (experiments, mutated copies, logs) go in the scratch folder you were given, never in the repository.
 - Simulator: Icarus Verilog 13 (iverilog -g2012). Run only your own testbenches: ./fpga/sim/run_rev1_sim.sh <manifest name> [<manifest name> ...] . Do not run ./fpga/sim/run_sim.sh unless your package says so: it compiles files other agents are editing.
 - **This package says so, in one form only:** also run `REV1_SKIP=1 ./fpga/sim/run_sim.sh` (the eight old testbenches must still pass; `rx_top` and its files are not edited), and every existing Rev1 manifest whose files you touched.
 - Python: python3 (3.14). Anything committed uses the standard library only.
@@ -156,7 +157,12 @@ Every output comes from a flip-flop in its source module except `link_fail`
 (`!mode[2] && !link_good`) and the register-driven levels. Nothing goes to a pad
 from here without the top's pad flip-flop.
 
-Reset (`rst_n` low): `qspi_cs_n`, `buf_cs_n`, `sd_cs_n`, `imu_cs_n`, `mag_cs_n`,
+**Reset copies.** `rst_n` does not fan out to every flip-flop. The core registers it once
+per large block (front, registers and UARTs, EMG path, sensors, ring and PSRAM, link,
+stream_ctrl and back channel, card), each copy marked `DONT_TOUCH`. All blocks take and
+leave reset on the same edge, one clock after `rst_n`.
+
+Reset (`rst_n` low for one clock or more): `qspi_cs_n`, `buf_cs_n`, `sd_cs_n`, `imu_cs_n`, `mag_cs_n`,
 `spi_cs_n`, `sens_sclk`, `uart_tx_o` high; `qspi_dq_oe`, `buf_dq_oe`, `sd_oe`,
 `imu_sync_oe`, `run_o`, `xfer_pulse`, `port_ovr_en` low; both SPI clocks, the PSRAM clock
 and the card clock low.
@@ -339,7 +345,8 @@ Change only this:
    from the PAD REGISTERS note (the `DONT_TOUCH` reason still holds for `pad_sd_cmd_i`,
    `pad_sd_dat_i[3:1]`, `pad_sd_dat[2:0]`, `pad_sdio_d[3]`).
 
-Keep every `core_*` net name: the bench reads them by name.
+Keep every `core_*` net name: the bench reads them by name. The two reset synchronisers
+(`rst_sync`, and `rst192_sync` with `WITH_EMU`) carry `ASYNC_REG`.
 
 ```systemverilog
     wire core_sd_oe;
@@ -478,6 +485,12 @@ simulated millisecond. Keep each manifest under five minutes and give each `time
 If one is slower, shorten it, but never below the point where its named event happens: the
 checker insists on the events.
 
+**Additions after the review.** Scenarios 2 and 3 ask for STATUS records (period 50,000).
+Scenario 4 goes on for 1.5 ms with the IMU alone and 1.5 ms with the magnetometer alone
+(`SENSOR_EN tick mask` in `.ev`), and the bench writes `INT tick dev` at every rising
+interrupt line once the set-up is done. Registers `45` and `6B` are logged in every
+scenario; `51`, `62`, `63`, `64` again once scenario 4's card session has closed.
+
 ### 5.3 `tools/rev1/check_e2e.py`
 
 ```
@@ -528,6 +541,16 @@ position is free.
 | `status` | 4, 5 | `t_cap` steps by the period, within one record time; `live_drops`, `ring_drops`, `backfill_lost`, `oldest_off` never fall and never exceed the final registers; `ack_off` is 0 before the ACK and its offset after |
 | `latency` | 6 | reported, see below |
 
+Added after the review:
+
+| Check | Scenarios | Pass condition |
+|---|---|---|
+| `counters`, `state` | all | FRAMES = `EMG_SEQ`; DGRAMS = `XFERS_SENT`; `SC_STATE` says streaming, ring ready, tested, two chips |
+| `outage` | 2 | STALLS between 0.9 and 1.25 times the ticks ready was held low |
+| `status` | 2 to 5 | every field: the counters never fall or pass their registers; `emg_overruns` = `43`; `sd_sector` passes 2,048 with a card and stays there without; `state` shows streaming, the ring, the card mode and, with a card, an open session; in 2 and 3 it follows the ready line, and the last record equals `59`, `4E`, `7B` and is within 8 kB of `4D` |
+| `sensors` | 4 | every `t_cap` is within 8 ticks after an interrupt edge of its own device, one edge per record; each device alone gives records and the disabled one none; `6B` holds both identities and "set-up done" |
+| `card_all` | 4 | `RDB_CUR` = `CARDSTOP`, `RDB_LOST` 0, `SD_WRITTEN` and the next sector agree with the image, the card is block addressed, `SD_MAX_BUSY` not 0 |
+
 **The latency report.** For each phase, over records that arrived live (offset higher than
 any before): minimum, median and maximum of `t_tx - t_cap` and of *end of transfer* `-
 t_cap` in microseconds. `t_tx` is stamped when byte 12 leaves, so the second figure is the
@@ -562,7 +585,9 @@ five costs up to four sample periods; with one record the FPGA uses under 0.1 ms
 `emg` can see it); a record removed; two records swapped in `seq`; a duplicate with changed
 contents; a COMPRESSED record in the wrong place; `BACKFILL_LOST` off by 4; a card record
 removed; a card byte flipped; a card tail cut; a sensor sample repeated; a TIME value off
-by one; a STATUS counter that falls; no `END`; an empty `.xfer`.
+by one; a STATUS counter that falls; wrong `emg_overruns` or `sd_sector` in STATUS; a
+sensor `t_cap` that is late; a record from a disabled sensor; DGRAMS off by one; STALLS
+too small; no `END`; an empty `.xfer`.
 
 ### 5.4 Manifests for the core
 
@@ -645,6 +670,15 @@ New checks, added to `EXPECTED_CHECKS`:
 | "card pins released until enabled, then driven" | after `W 5F 00000001`: `sd_cmd` and `sd_dat[3]` ignore the pull, `sd_dat[2:0]` follow it, `sd_dat[3]` is 1; released again after `W 5F 0`. `61` bit 0 follows `sd_cd_n` and inverts with `sd_cd_inv` (allow 1 ms for the debounce) |
 | "imu_sync pad" | force `dut.core_imu_sync_oe` and `core_imu_sync_out`: the pin follows with one clock; release |
 | "port override from the register" | switch on port A, `W 40 00000051`: traffic on port C only |
+| "card starts through the pins" | `sd_card_model` on `sd_clk`, `sd_cmd`, `sd_dat[0]`, `sd_dat[3]` behind an enable: `W 5F 00000101`, then `61` shows `sd_init_ok`, block addressed, no error code, no model error |
+
+Changed after the review: `walk_inputs` reads the input ports of `u_core`, not the top's
+`core_*` nets, so that a swapped port connection shows; "imu_sync pad" forces the signals
+in `sens_reader`, not the nets. Two things in the bench work around the clock stub, not the
+board: it rounds the 96 MHz period down, which puts the card's 400 kHz a fraction too high
+(`defparam ... CLKOUT0_DIVIDE_F = 10.002`), and its 96 and 192 MHz clocks restart out of
+step with each other depending on when the button is let go (the second board's button is
+let go at a fixed place on the stub's grid).
 
 Attaching models changes what the undriven pins do during `check_idle` and `walk_inputs`:
 connect them through a bench enable that is off in (a).
@@ -663,7 +697,20 @@ REV1_SKIP=1 ./fpga/sim/run_sim.sh
 python3 tools/rev1/check_top_ports.py
 ```
 
-`run_rev1_sim.sh` matches by substring, so the first line runs all seven.
+`run_rev1_sim.sh` matches by substring, so the first line runs all eight.
+
+### 5.7 `tb_rev1_core_wiring.sv`
+
+Most status values are zero, and most settings at their reset values, in the scenarios, so
+a swapped, tied or forgotten connection passes there. This bench models no device. For each
+connection it forces the source (a module's output, a core register, a core input) to two
+values and requires the destination port to follow, between two clock edges so that no
+flip-flop takes a forced value. The places where the core combines or delays something are
+checked by value: the clear strobes, reader B's handshake with `sd_drain`, the gated
+`live_drop`, card-detect polarity, the tied inputs, `stopped`, the two synchronisers and the
+reset copies. It counts its rows, so a row cannot be lost quietly. **A new connection in the
+core needs a row here.** It runs in under a second. It shows that each setting reaches its
+module's port; what the module then does is that module's own bench.
 
 ## 6. Mutations the benches must catch
 
@@ -678,7 +725,7 @@ Make each in a scratch copy, run the scenario named, and list the check that fai
 | 5 | `stream_ctrl.ack_msg_off` fed from its own `ack_off` | `card_spill`, `status` (5) |
 | 6 | `link_en` tied to 1 | LINK 0 in scenario 5: no transfer may begin while it holds |
 | 7 | `esp_ready` tied high in `link_tx` | ESP model errors (2) |
-| 8 | `drop_len` cut to 8 bits | `complete` (2) |
+| 8 | `drop_len` cut to 8 bits | **not** by the scenarios (see below); `tb_rev1_core_wiring` |
 | 9 | `psram_id0` and `psram_id1` crossed, or `imu_id` and `mag_id` | `regs`; give the two PSRAM models different ID bytes to see the first |
 | 10 | `flag_realistic` tied low | add to `emg`: flag bit 0 equals MODE bit 0 |
 | 11 | sample timer without the `src_busy` test | `overdue` (0) |
@@ -686,6 +733,11 @@ Make each in a scratch copy, run the scenario named, and list the check that fai
 | 13 | in the top, `sd_dat[3]` and `sd_dat[0]` swapped, or `sd_dat[2:0]` driven | top: card check |
 | 14 | in the top, `buf_cs_n` bits crossed | not visible with equal chips: use different ID bytes, "both PSRAM chips answer" |
 | 15 | `clear_stb` not joined to `emg_stage.clear` | `cleared` (0) |
+
+Row 8 was tried and scenario 2 passes with it. The range end then falls short inside the
+last dropped record, and the reader sends whole records, so that record is sent all the same:
+nothing that arrives differs. Only `BF_TO` during an outage would show it. The wiring bench
+catches it.
 
 Rows 3, 9, 10 and 14 ask for a small addition to the stimulus or a check; those
 additions are part of the plan. For 9 and 14 set `ID2` of the second PSRAM model to another

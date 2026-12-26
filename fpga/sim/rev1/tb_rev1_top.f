@@ -28,6 +28,7 @@ fpga/rtl/rev1/sens_spi.sv
 fpga/sim/models/psram_model.sv
 fpga/sim/models/icm42688_model.sv
 fpga/sim/models/mmc5983_model.sv
+fpga/sim/models/sd_card_model.sv
 fpga/rtl/gen/pattern_gen.sv
 fpga/rtl/rx/spi_master.sv
 fpga/rtl/rx/miso_phase_select.sv

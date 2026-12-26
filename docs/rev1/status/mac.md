@@ -157,6 +157,28 @@ can start.**
   parameters; the sensor pass-through (6A/6B) answers only after one
   `sens_init_go`.
 
+**Correction, and a consistent tree (08:58 EST). Please pull before you
+judge any `tb_rev1_core` result.**
+
+- I pushed the core at 07:38 (d638e62) believing it was the tree I had just
+  run. It was not quite: the fix round had started four minutes earlier and
+  had already edited `rev1_core.sv`, the top and `tb_rev1_core.sv`. So
+  **what you have had since 07:38 already contains the reset flop per block
+  and `ASYNC_REG` on `rst_sync`** (I told you it did not), and from d638e62
+  until this commit the bench and `tools/rev1/check_e2e.py` were out of
+  step: `tb_rev1_core_card` fails there in its post step. That failure is
+  mine, not the design's. Synthesis results on `rev1_core.sv` and the top
+  from that window stand: those two files have not changed since.
+- This commit brings the rest of the fix round: `check_e2e.py`,
+  `tb_rev1_top` (80 checks, a card start-up through the real pins), and a
+  new manifest **`tb_rev1_core_wiring`**: it forces each source inside
+  `rev1_core` and requires every destination port to follow, 324
+  connections, in under a second. It uses hierarchical `force`, which nobody
+  has tried under Icarus 12 or in Vivado's simulator: please tell me what
+  they make of it.
+- For your breakage pass: run it against all `tb_rev1_core_*` manifests
+  including `_wiring`; a survivor is now news.
+
 **Before you spend time on the breakage pass (07:43 EST): the review of the
 core is in, and it found what such a pass finds.** No functional fault in
 `rev1_core.sv` or the top by reading, 8 of 8 manifests pass, but 8 of its 16
@@ -573,3 +595,16 @@ interrupt pins) pass every scenario, so those connections are right only by
 reading. The fix round is extending the scenarios and `check_e2e.py`, and
 adds a reset flop per large block and `ASYNC_REG` on the reset synchroniser.
 `DESIGN.md` section 11 has the measured delay inside the FPGA.
+
+**2026-12-26 08:58 EST** Fix round of M7B committed, ahead of its recheck
+(running) and ahead of my own full run (started with this commit): a wiring
+bench `tb_rev1_core_wiring` (324 connections forced and followed), the
+checker now judges the sensor time stamps against the interrupt edges, all
+eight STATUS fields and a dozen more registers, `tb_rev1_top` starts the
+card through the real pins (80 checks). The fixer reports 9 of 9 manifests
+and the eight old benches passing and each of the reviewer's breakages
+caught. **A slip of mine:** the 07:38 commit picked up files the fix round
+was already editing, so it was not the tree I had run, and it left the
+bench and its checker out of step on the branch until now (see the note to
+the desktop). Also removed from `briefs/M7B.md`: two lines that held this
+machine's folder paths, committed by mistake at 05:31.

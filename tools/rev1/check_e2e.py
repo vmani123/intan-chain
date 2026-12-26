@@ -18,6 +18,8 @@ clocks, register values in hex:
     ACK tick off          RANGE tick from to    TIME tick unix ms
     LINK tick 0|1         SENS imu_n mag_n      CARDSTOP hex
     PERIOD n              (the STATUS_PERIOD written)
+    INT tick dev          (a sensor's interrupt line rose; 0 IMU, 1 magnetometer)
+    SENSOR_EN tick mask   (only these sensors enabled from here on)
     SECOND n              (ticks per second of the wall clock in this bench)
     REG aa hhhhhhhh       END
 
@@ -47,6 +49,7 @@ US = 96.0                       # ticks per microsecond
 
 # Scenarios: 0 raw, 1 codec, 2 outage, 3 loss, 4 card, 5 spill, 6 latency
 CARD_SCEN = (4, 5)
+STATUS_SCEN = (2, 3, 4, 5)      # STATUS records are asked for
 
 
 # ----------------------------------------------------------------------------
@@ -269,6 +272,15 @@ def _check(ev, scen, xfer_buf, card_buf, bad, report):
     report.append("counters: live %d, backfill %d, live drops %d, backfill lost %d"
                   % (regs[0x57], regs[0x58], regs[0x59], regs[0x7B]))
 
+    # the version-2 registers and the state word, as they stood at the end
+    if regs[0x10] != regs[0x46]:
+        bad("counters", "FRAMES %d, EMG_SEQ %d" % (regs[0x10], regs[0x46]))
+    if regs[0x11] != regs[0x56]:
+        bad("counters", "DGRAMS %d, XFERS_SENT %d" % (regs[0x11], regs[0x56]))
+    state = regs[0x75]
+    if state & 0x0B88 != 0x0B88:            # streaming, ring ready, two chips, tested
+        bad("state", "SC_STATE %08x" % state)
+
     if scen == 1:
         _codec(ev, emg, regs, bad)
     if scen == 2:
@@ -278,7 +290,8 @@ def _check(ev, scen, xfer_buf, card_buf, bad, report):
         _link(ev, xfers, bad)
     if scen in CARD_SCEN:
         _card(ev, scen, stream, card_buf, bad, report)
-        _status(ev, recs, regs, bad)
+    if scen in STATUS_SCEN:
+        _status(ev, scen, recs, gaps, regs, bad)
     if scen == 4:
         _sensors(ev, recs, regs, bad)
     if scen == 5:
@@ -339,6 +352,10 @@ def _outage(ev, xfers, regs, bad):
         bad("outage", "RECS_BACKFILL %d, LIVE_DROPS %d" % (regs[0x58], regs[0x59]))
     if regs[0x7B] != 0:
         bad("outage", "BACKFILL_LOST %d" % regs[0x7B])
+    # STALLS counts while there is something to send and the ESP is not ready:
+    # nearly all of the outage, and little else
+    if not 0.9 * (high - low) <= regs[0x14] <= 1.25 * (high - low):
+        bad("outage", "STALLS %d in an outage of %d ticks" % (regs[0x14], high - low))
     late = [x.t0 for x in xfers if low + 500 < x.t0 < high]
     if late:
         bad("outage", "%d transfers began while ready was held low" % len(late))
@@ -412,7 +429,7 @@ def card_records(card_buf, bad):
         bad("card", "the rest of the last sector is not zero")
     if any(card_buf[fill:]):
         bad("card", "something was written after the session")
-    return (s0_off, unix_s), recs
+    return (s0_off, unix_s, fill), recs
 
 
 def _card(ev, scen, stream, card_buf, bad, report):
@@ -436,6 +453,17 @@ def _card(ev, scen, stream, card_buf, bad, report):
         stop = int(ev.one("CARDSTOP")[0], 16)
         if end != stop:
             bad(name, "the card ends at %d, streaming stopped at %d" % (end, stop))
+        regs = ev.regs                      # read once the session had closed
+        if regs[0x51] != stop:
+            bad(name, "RDB_CUR %d, streaming stopped at %d" % (regs[0x51], stop))
+        if regs[0x52] != 0:
+            bad(name, "RDB_LOST %d" % regs[0x52])
+        sectors = head[2] // SECTOR         # the header sector included
+        if regs[0x63] != sectors or regs[0x62] != 2048 + sectors:
+            bad(name, "SD_WRITTEN %d, next sector %d; the card holds %d sectors"
+                % (regs[0x63], regs[0x62], sectors))
+        if not regs[0x61] & 4 or not regs[0x64]:
+            bad(name, "SD_STAT %08x, SD_MAX_BUSY %d" % (regs[0x61], regs[0x64]))
     else:
         ack = int(ev.one("ACK")[1])
         if ack == 0:
@@ -452,7 +480,9 @@ def _card(ev, scen, stream, card_buf, bad, report):
     report.append("card: %d records, offsets %d to %d" % (len(recs), recs[0].offset, end))
 
 
-def _status(ev, recs, regs, bad):
+def _status(ev, scen, recs, gaps, regs, bad):
+    """The eight words of every STATUS record: ack_off, oldest_off, live_drops,
+    ring_drops, backfill_lost, sd_sector, state, emg_overruns."""
     st = [r for r in recs if r.type == record.STATUS]
     if len(st) < 4:
         bad("status", "%d STATUS records" % len(st))
@@ -460,15 +490,61 @@ def _status(ev, recs, regs, bad):
     period = int(ev.one("PERIOD")[0])
     fields = [struct.unpack("<8I", r.payload) for r in st]
     for a, b in zip(st, st[1:]):
-        if abs(diff32(b.t_cap, a.t_cap) - period) > 10000:
-            bad("status", "t_cap steps by %d, period %d" % (diff32(b.t_cap, a.t_cap), period))
+        step = diff32(b.t_cap, a.t_cap)
+        n = max(1, (step + period // 2) // period)
+        lost = scen == 3 and any(a.offset < g <= b.offset for g, _ in gaps)
+        if abs(step - n * period) > 10000 or (n != 1 and not lost):
+            bad("status", "t_cap steps by %d, period %d" % (step, period))
             break
-    # ack_off oldest live_drops ring_drops backfill_lost
     for name, at, reg in (("oldest_off", 1, 0x4D), ("live_drops", 2, 0x59),
-                          ("ring_drops", 3, 0x4E), ("backfill_lost", 4, 0x7B)):
+                          ("ring_drops", 3, 0x4E), ("backfill_lost", 4, 0x7B),
+                          ("sd_sector", 5, 0x62)):
         values = [f[at] for f in fields]
         if values != sorted(values) or values[-1] > regs[reg]:
             bad("status", "%s falls or passes its register: %s" % (name, values))
+    if any(f[7] != regs[0x43] for f in fields):
+        bad("status", "emg_overruns is not register 43 (%d)" % regs[0x43])
+    if scen in CARD_SCEN and fields[-1][5] <= 2048:
+        bad("status", "sd_sector never passed the first sector: %d" % fields[-1][5])
+    if scen not in CARD_SCEN and fields[0][5] != regs[0x62]:
+        bad("status", "sd_sector %d without a card, register %d" % (fields[0][5], regs[0x62]))
+
+    # the state word: streaming, ring ready with two chips, the card mode
+    holds = [int(t) for t, _ in ev.all("HOLD")]
+    mode = {2: 0, 3: 0, 4: 1, 5: 2}[scen]
+    for rec, f in zip(st, fields):
+        state = f[6]
+        if state & 0x0388 != 0x0388:
+            bad("status", "state %08x: not streaming with a ready ring" % state)
+            break
+        # scenario 5 changes the mode after its outage
+        if (scen != 5 or (len(holds) == 2 and rec.t_cap < holds[1])) and (state >> 14) & 3 != mode:
+            bad("status", "state %08x: card mode is not %d" % (state, mode))
+            break
+    if scen in CARD_SCEN and not any(f[6] & (1 << 21) for f in fields):
+        bad("status", "no record was made with a card session open")
+
+    if scen in (2, 3):
+        if len(holds) != 2:
+            bad("status", "the bench did not hold ready low once")
+            return
+        inside = [f for r, f in zip(st, fields) if holds[0] + 1000 < r.t_cap < holds[1]]
+        if not inside or any(f[6] & 2 for f in inside) or not any(f[6] & 2 for f in fields):
+            bad("status", "state does not follow the ready line through the outage")
+        last = fields[-1]
+        if st[-1].t_cap < holds[1]:
+            bad("status", "no STATUS record after the outage")
+        for name, at, reg in (("live_drops", 2, 0x59), ("ring_drops", 3, 0x4E),
+                              ("backfill_lost", 4, 0x7B)):
+            if last[at] != regs[reg]:
+                bad("status", "the last record says %s %d, the register %d"
+                    % (name, last[at], regs[reg]))
+        # oldest_off goes on moving with the stream, by less than 8 kB here
+        if not (last[1] > 0 and 0 <= diff32(regs[0x4D], last[1]) <= 8192):
+            bad("status", "the last record says oldest_off %d, the register %d"
+                % (last[1], regs[0x4D]))
+        return
+
     ack = ev.one("ACK")
     for rec, f in zip(st, fields):
         if ack is None or rec.t_cap < int(ack[0]) - 10000:
@@ -480,12 +556,20 @@ def _status(ev, recs, regs, bad):
         if f[0] != want:
             bad("status", "ack_off %d, expected %d" % (f[0], want))
             break
-    if ack is not None and fields[-1][0] != int(ack[1]):
-        bad("status", "no STATUS record shows the ACK")
+    if ack is not None and (fields[-1][0] != int(ack[1]) or regs[0x76] != int(ack[1])):
+        bad("status", "the ACK is not shown: record %d, register %d"
+            % (fields[-1][0], regs[0x76]))
 
 
 def _sensors(ev, recs, regs, bad):
     imu_n, mag_n = (int(v) for v in ev.one("SENS"))
+    if regs[0x6B] & 0x0700FFFF != 0x07003047:
+        bad("sensors", "SENS_STAT %08x: identities or set-up" % regs[0x6B])
+    switches = [(int(t), int(mask)) for t, mask in ev.all("SENSOR_EN")]
+    if [m for _, m in switches] != [1, 2]:
+        bad("sensors", "the bench did not run one sensor at a time: %s" % switches)
+        return
+    ends = [t for t, _ in switches[1:]] + [1 << 32]
     for dev, length, mul_n, mul_k, base, mask6, count_reg, served in (
             (0, 14, 13, 19, 0x40, 0xFF, 0x6C, imu_n),
             (1, 7, 11, 37, 0xC1, 0xFC, 0x6D, mag_n)):
@@ -493,8 +577,26 @@ def _sensors(ev, recs, regs, bad):
         if len(got) < 10:
             bad("sensors", "device %d: %d records" % (dev, len(got)))
             continue
+        # t_cap is the tick at which this reading's interrupt edge came through
+        # the pad flip-flop and the synchroniser: a few clocks after the edge
+        edges = [int(t) for t, d in ev.all("INT") if int(d) == dev]
+        at = 0
+        for i, rec in enumerate(got):
+            while at < len(edges) and edges[at] < rec.t_cap - 8:
+                at += 1
+            if at == len(edges) or edges[at] > rec.t_cap:
+                bad("sensors", "device %d record %d: t_cap %d is at no interrupt edge"
+                    % (dev, i, rec.t_cap))
+                break
+            at += 1                         # one edge, one record
+        for (start, mask), stop in zip(switches, ends):
+            count = sum(1 for r in got if start < r.t_cap < stop)
+            if mask >> dev & 1 and count < 2:
+                bad("sensors", "device %d alone: %d records" % (dev, count))
+            if not mask >> dev & 1 and count:
+                bad("sensors", "device %d disabled: %d records" % (dev, count))
         inverse = pow(mul_n, -1, 256)
-        first = None
+        prev = None
         for i, rec in enumerate(got):
             n = ((rec.payload[0] - base) * inverse) & 255
             want = [(n * mul_n + k * mul_k + base) & 255 for k in range(length)]
@@ -503,11 +605,12 @@ def _sensors(ev, recs, regs, bad):
             if bytes(want) != rec.payload:
                 bad("sensors", "device %d record %d: wrong bytes" % (dev, i))
                 break
-            if first is None:
-                first = n
-            elif n != (first + i) & 255:
-                bad("sensors", "device %d: sample %d follows %d" % (dev, n, (first + i - 1) & 255))
-                break
+            if prev is not None and n != (prev[0] + 1) & 255:
+                # samples are skipped only while the device was off
+                if not any(prev[1] < t <= rec.t_cap for t, _ in switches):
+                    bad("sensors", "device %d: sample %d follows %d" % (dev, n, prev[0]))
+                    break
+            prev = (n, rec.t_cap)
         if len(got) != regs[count_reg] or len(got) != served:
             bad("sensors", "device %d: %d records, counter %d, the model served %d"
                 % (dev, len(got), regs[count_reg], served))
@@ -597,8 +700,16 @@ def make(scen, damage=None):
     ack_off = 0
     n_emg = 24
     status_at = 0
+    drops = 30 if scen == 2 else 3
+    mode = {4: 1, 5: 2}.get(scen, 0)
+    if scen in (2, 3):
+        ev += ["HOLD 500000 1", "HOLD 900000 0"]
+    enabled = 3
     for k in range(n_emg):
         t = 100000 + 48000 * k
+        if scen == 4 and k in (12, 18):
+            enabled = 1 if k == 12 else 2
+            ev.append("SENSOR_EN %d %d" % (t - 100, enabled))
         if scen == 1 and k in (6, 14, 18):
             on = k != 14
             enc.set_codec(on)
@@ -613,6 +724,8 @@ def make(scen, damage=None):
         add(coded.type, coded.payload, t, n_ch=N_CH, flags=coded.flags | F_REAL)
         if scen == 4:
             for dev, length, mul_n, mul_k, base in ((0, 14, 13, 19, 0x40), (1, 7, 11, 37, 0xC1)):
+                if not enabled >> dev & 1 and not (damage == "disabled sensor" and k == 20):
+                    continue
                 n = counts[dev] + 1
                 counts[dev] = n
                 data = [(n * mul_n + j * mul_k + base) & 255 for j in range(length)]
@@ -620,11 +733,24 @@ def make(scen, damage=None):
                     data[6] &= 0xFC if dev else 0xFF
                 if damage == "sensor repeated" and dev == 0 and n == 7:
                     data = [((n - 1) * mul_n + j * mul_k + base) & 255 for j in range(length)]
-                add(record.SENSOR, bytes(data), t + 10 + dev, n_ch=dev)
-        if scen in CARD_SCEN and k % 4 == 0:
-            drops = 3 if not (damage == "status falls" and status_at == 3) else 1
-            add(record.STATUS, struct.pack("<8I", ack_off, 0, drops if status_at else 0,
-                                           0, 0, 0, 0, 0), 100100 + 48000 * 4 * status_at)
+                t_cap = t + 10 + dev
+                ev.append("INT %d %d" % (t_cap - 3, dev))
+                if damage == "sensor time" and dev == 1 and n == 5:
+                    t_cap += 40
+                add(record.SENSOR, bytes(data), t_cap, n_ch=dev)
+        if scen in STATUS_SCEN and k % 4 == 0:
+            t_st = 100100 + 48000 * 4 * status_at
+            live = drops if status_at else 0
+            if damage == "status falls" and status_at == 3:
+                live = 1
+            sector = 2048 + (status_at + 1 if scen in CARD_SCEN else 0)
+            state = 0x0388 | mode << 14 | (1 << 21 if scen in CARD_SCEN else 0)
+            state |= 0 if scen in (2, 3) and 500000 < t_st < 900000 else 2
+            over = 5 if damage == "status overruns" else 0
+            if damage == "status sector":
+                sector = 0
+            add(record.STATUS, struct.pack("<8I", ack_off, 50, live, 0, 0, sector,
+                                           state, over), t_st)
             status_at += 1
     ev[3] = "PERIOD %d" % (48000 * 4)
 
@@ -633,6 +759,10 @@ def make(scen, damage=None):
     if scen == 3:
         lost = sum(len(r) for r in keep[5:8])
         del keep[5:8]
+        for i, r in enumerate(keep):        # after the outage STATUS reports the loss
+            p = record.parse(r)
+            if p.type == record.STATUS and p.t_cap > 900000:
+                keep[i] = record._patched(r, 24 + 16, struct.pack("<I", lost))
 
     # transfers, then the damages that act on them
     arrive = list(keep)
@@ -642,7 +772,7 @@ def make(scen, damage=None):
         lo, hi = parsed[8].offset, parsed[12].offset
         arrive += [r for r in keep if lo <= record.parse(r).offset < hi]
         ev.append("RANGE %d %d %d" % (600000, lo, hi))
-        ev += ["HOLD %d 1" % (100000 + 48000 * 16), "HOLD %d 0" % (100000 + 48000 * 20),
+        ev += ["HOLD %d 1" % (100000 + 48000 * 16), "HOLD %d 0" % (100000 + 48000 * 21),
                "LINK %d 0" % 3000000, "LINK %d 1" % 3100000]
     if damage == "payload bit":
         arrive[3] = arrive[3][:40] + bytes([arrive[3][40] ^ 4]) + arrive[3][41:]
@@ -681,13 +811,19 @@ def make(scen, damage=None):
         xfer = b""
 
     end = offset
-    regs = {0x03: 5, 0x46: n_emg, 0x4C: end, 0x4D: 0, 0x4E: 0,
+    regs = {0x03: 5, 0x46: n_emg, 0x4C: end, 0x4D: 100, 0x4E: 0,
+            0x10: n_emg, 0x11: n_x, 0x14: 400000, 0x43: 0,
+            0x51: end, 0x52: 0, 0x61: 0x17, 0x64: 500, 0x6B: 0x07003047,
+            0x75: 0x0B8B, 0x76: ack_off,
             0x44: sum(1 for r in keep if r[2] == record.RAW16 and r[3] & F_KEY),
             0x56: n_x, 0x57: len(keep), 0x58: len(arrive) - len(keep), 0x59: 3,
             0x5A: n_bytes, 0x7B: lost, 0x7C: 0, 0x6C: counts[0], 0x6D: counts[1]}
     if scen == 2:                           # more records backfilled than dropped
         regs.update({0x57: len(arrive) - 30, 0x58: 30, 0x59: 30})
-        ev += ["HOLD 500000 1", "HOLD 900000 0"]
+    if damage == "DGRAMS off":
+        regs[0x11] += 1
+    if damage == "STALLS short":
+        regs[0x14] = 1000
     if scen == 3 and damage == "BACKFILL_LOST off by 4":
         regs[0x7B] += 4
     ev.append("SENS %d %d" % (counts[0], counts[1]))
@@ -709,6 +845,9 @@ def make(scen, damage=None):
         if damage == "card tail cut":
             data = data[:-600]
         card = head + data + bytes(-len(data) % SECTOR) + bytes(SECTOR * 2)
+    sectors = 0 if card is None else len(card) // SECTOR - 2
+    regs.update({0x62: 2048 + (sectors if scen == 4 else 20 if scen == 5 else 0),
+                 0x63: sectors})
 
     for addr, value in regs.items():
         ev.append("REG %02x %08x" % (addr, value))
@@ -743,6 +882,13 @@ def selftest():
             ("sensor repeated", 4, "sensors"),
             ("TIME off by one", 5, "time"),
             ("status falls", 5, "status"),
+            ("status falls", 2, "status"),
+            ("status overruns", 4, "status"),
+            ("status sector", 5, "status"),
+            ("sensor time", 4, "sensors"),
+            ("disabled sensor", 4, "sensors"),
+            ("DGRAMS off", 1, "counters"),
+            ("STALLS short", 2, "outage"),
             ("no END", 1, "ev"),
             ("empty xfer", 1, "whole")):
         cases += 1

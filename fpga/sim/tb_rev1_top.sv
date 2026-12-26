@@ -6,8 +6,8 @@
 // of the other three ports carry the complement of the real data, so listening
 // to the wrong port cannot pass. The ESP is qspi_hd_monitor. Every shared pin
 // has a weak pull: a pin that follows it both ways is released, one that reads
-// 0 against a pull-up is driven. PSRAM and sensor models sit on the pins and are
-// switched in after the idle-pin checks, which need the pins undriven.
+// 0 against a pull-up is driven. PSRAM, sensor and card models sit on the pins
+// and are switched in after the idle-pin checks, which need the pins undriven.
 // Streaming is enabled with XFER_TIMEOUT 0, so every transfer is 5 records.
 //
 //  (a) idle pins at time 0, in reset and after it; reset waits for MMCM lock;
@@ -17,7 +17,8 @@
 //  (c) each of the four ports: data, link check, the other three idle
 //  (d) switch: two on, none on, moved while sampling
 //  (e) ESP data lines, esp_ready, QSPI clock; the other pads of the core:
-//      sensors, back channel, card, imu_sync, port override
+//      sensors, back channel, card (pins, then a start-up), imu_sync, port
+//      override
 //  (f) lamps
 //  (g) the reset button during a transfer and a sweep; it stops the clock
 //  (h) the always-on monitors
@@ -29,7 +30,7 @@
 
 module tb_rev1_top;
 
-    localparam int EXPECTED_CHECKS = 79;
+    localparam int EXPECTED_CHECKS = 80;
 
     localparam int N_CH        = 128;
     localparam int FPD         = 5;
@@ -143,6 +144,21 @@ module tb_rev1_top;
     mmc5983_model mag_chip (
         .sclk(s_sclk), .mosi(s_mosi), .cs_n(s_magcs), .other_cs_n(s_imucs),
         .miso(s_mag_miso), .int_o(s_mag_int));
+
+    // The card, on the pins of the SPI mode: sd_clk, sd_cmd (data in),
+    // sd_dat[0] (data out), sd_dat[3] (chip select).
+    reg  card_on = 1'b0;
+    wire card_miso;
+    assign sd_dat[0] = card_on ? card_miso : 1'bz;
+    sd_card_model #(.NSECT(1)) card (
+        .cs_n(card_on ? sd_dat[3] : 1'b1), .sclk(card_on ? sd_clk : 1'b0),
+        .mosi(card_on ? sd_cmd : 1'b1), .miso(card_miso));
+
+    // The stub rounds half a period of the 96 MHz clock to 5.208 ns, which
+    // puts the card's start-up clock 0.16 ns under the 2,500 ns that the card
+    // model (rightly) insists on. 5.209 ns is 95.99 MHz, inside every other
+    // tolerance here.
+    defparam dut.u_mmcm.CLKOUT0_DIVIDE_F = 10.002;
 
     // ---------------- pulls on the shared pins ----------------
     reg pull = 1'b1;
@@ -522,11 +538,13 @@ module tb_rev1_top;
         end
     endtask
 
-    // The input pads that are not part of another check, against their core nets.
-    wire [17:0] core_pins = {dut.core_sdio_d, dut.core_sd_cd_n, dut.core_imu_miso,
-                             dut.core_mag_miso, dut.core_imu_int1, dut.core_mag_int,
-                             dut.core_buf_dq_in, dut.core_sd_dat_in,
-                             dut.core_sd_cmd_in, dut.core_esp_ready};
+    // The input pads that are not part of another check, against the ports of
+    // the core itself (the card's three spare inputs have only their nets).
+    wire [17:0] core_pins = {dut.u_core.sdio_d, dut.u_core.sd_cd_n, dut.u_core.imu_miso,
+                             dut.u_core.mag_miso, dut.u_core.imu_int1, dut.u_core.mag_int,
+                             dut.u_core.buf_dq_in,
+                             dut.core_sd_dat_in[3:1], dut.u_core.sd_miso,
+                             dut.core_sd_cmd_in, dut.u_core.esp_ready};
 
     task automatic walk_inputs(output bit ok);
         integer k, inv;
@@ -874,21 +892,40 @@ module tb_rev1_top;
         chk(ok && ok2 && v[0] === 1'b1 && v2[0] === 1'b0 && v3[0] === 1'b1,
             "card pins released until enabled, then driven");
 
-        // ---- imu_sync through its pad
-        force dut.core_imu_sync_oe = 1'b1;
-        force dut.core_imu_sync_out = 1'b0;
+        // ---- a card starts through the pins: clock, data both ways, select
+        card_on = 1'b1;
+        sd_cd_n = 1'b0;
+        cmd_ok("W 5F 00000001\n");
+        #1_200_000;                             // the card-detect debounce
+        cmd_ok("W 5F 00000101\n");
+        v = 32'd0;
+        for (i = 0; i < 200 && v[1] !== 1'b1 && v[15:8] === 8'd0; i = i + 1) begin
+            #100_000;
+            reg_rd("61", v);
+        end
+        $display("    SD_STAT %08h, model errors %0d", v, card.errors);
+        chk(v[1] === 1'b1 && v[2] === 1'b1 && v[15:8] === 8'd0 && card.errors == 0 &&
+            card.n_cmd0 > 0, "card starts through the pins");
+        card_on = 1'b0;                         // before the pins are released
+        cmd_ok("W 5F 00000000\n");
+        sd_cd_n = 1'b1;
+        #1_200_000;
+
+        // ---- imu_sync through its pad, from where the core makes it
+        force dut.u_core.u_sens.imu_sync_oe = 1'b1;
+        force dut.u_core.u_sens.imu_sync_o = 1'b0;
         #40;
         ok = imu_sync === 1'b0;
-        force dut.core_imu_sync_out = 1'b1;
+        force dut.u_core.u_sens.imu_sync_o = 1'b1;
         pull = 1'b0;
         #40;
         ok = ok && imu_sync === 1'b1;
-        force dut.core_imu_sync_oe = 1'b0;
+        force dut.u_core.u_sens.imu_sync_oe = 1'b0;
         #40;
         ok = ok && imu_sync === 1'b0;           // released: follows the pull
         pull = 1'b1;
-        release dut.core_imu_sync_oe;
-        release dut.core_imu_sync_out;
+        release dut.u_core.u_sens.imu_sync_oe;
+        release dut.u_core.u_sens.imu_sync_o;
         chk(ok, "imu_sync pad");
 
         // ---- the register replaces the switch
@@ -1004,6 +1041,11 @@ module tb_rev1_top;
         mon_en    = 1'b0;
         rst_btn   = 1'b1;
         sel_emu   = 1'b1;
+        // The stub's two clocks each start on their own grid after a reset, so
+        // their phase would depend on when the button is let go; a real MMCM
+        // has one. Letting go at a fixed place on the grid of 5.208 ns keeps
+        // the case EMU_PHASE was chosen for (+scan: phases 1 and 2 clean).
+        #(($floor($realtime / 5.208) + 2.0) * 5.208 + 2.604 - 1.0 - $realtime);
         rst_btn_e = 1'b0;
         #4000;
         mon_e_en = 1'b1;
