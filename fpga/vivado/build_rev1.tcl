@@ -2,7 +2,7 @@
 # build_rev1.tcl -- the whole Rev1 board: size, timing, DRC, power, bitstream.
 #
 #   vivado -mode batch -nojournal -source fpga/vivado/build_rev1.tcl \
-#          [-tclargs [top=<module>] [PARAM=value ...]]
+#          [-tclargs [top=<module>] [strict=1] [PARAM=value ...]]
 #
 # With no argument it builds hdemg_rev1_top if that file exists and otherwise
 # hdemg_rev1_pincheck_top, so the script itself could be tried before there was
@@ -26,17 +26,18 @@ set root [file normalize [file join [file dirname [info script]] .. ..]]
 set part xc7s50csga324-2
 set top  ""
 set gens {}
+set strict 0
 foreach a $argv {
-    if {[regexp {^top=(\S+)$} $a - t]} { set top $t } else { lappend gens $a }
+    if {[regexp {^top=(\S+)$} $a - t]} { set top $t } \
+    elseif {[regexp {^strict=(\d)$} $a - strict]} { } else { lappend gens $a }
 }
 if {$top eq ""} {
     set top hdemg_rev1_pincheck_top
     if {[file exists [file join $root fpga boards hdemg_rev1_top.sv]]} { set top hdemg_rev1_top }
 }
 set real [expr {$top ne "hdemg_rev1_pincheck_top"}]
-set name [expr {$real ? "hdemg_rev1" : $top}]
-set out  [file join $root fpga vivado build rev1]
-if {!$real} { set out [file join $root fpga vivado build rev1_pincheck_top] }
+set name [expr {$top eq "hdemg_rev1_top" ? "hdemg_rev1" : $top}]
+set out  [file join $root fpga vivado build [expr {$top eq "hdemg_rev1_top" ? "rev1" : $top}]]
 file mkdir $out
 file mkdir [file join $root fpga bitstreams]
 
@@ -58,7 +59,7 @@ if {$real} {
     set mem [file join $root fpga upstream rhd2164-emulator-mem]
     set tf [open [file join $root fpga boards $top.sv] r]; set ttext [read $tf]; close $tf
     foreach {g f} {MEM_C0A chip0_A MEM_C0B chip0_B MEM_C1A chip1_A MEM_C1B chip1_B} {
-        if {[regexp "\\m$g\\M" $ttext]} { lappend gens "$g=\"[file join $mem $f.mem]\"" }
+        if {[lsearch $gens "WITH_EMU=1*"] >= 0 && [regexp "\\m$g\\M" $ttext]} { lappend gens "$g=\"[file join $mem $f.mem]\"" }
     }
 }
 read_verilog -sv [file join $root fpga boards $top.sv]
@@ -118,6 +119,7 @@ proc ff_sites {cells} {
     }
     return $r
 }
+set idle_pads {}
 if {$real} {
     foreach {dir pats} {
         out {afe_csn_p[*] afe_sclk_p[*] afe_mosi_p[*] qspi_sclk qspi_cs_n qspi_dq[*]
@@ -133,7 +135,16 @@ if {$real} {
                 set sites [ff_sites [all_fanout -quiet -flat -endpoints_only -only_cells $p]]
                 set want ILOGIC
             }
-            set ok [expr {[llength $sites] > 0}]
+            # No flip-flop at all: the design does not use this pad yet (a
+            # constant output, an input nobody reads). Listed, not a failure;
+            # with strict=1 it is one, for the finished design.
+            if {[llength $sites] == 0} {
+                puts $fh "none $dir $p"
+                lappend idle_pads "$dir:$p"
+                if {$strict} { lappend bad "pad $dir $p is not used by the design" }
+                continue
+            }
+            set ok 1
             foreach x $sites { if {![string match "$want*" $x]} { set ok 0 } }
             puts $fh "[expr {$ok ? {ok  } : {FAIL}}] $dir $p  $sites"
             if {!$ok} { lappend bad "pad flip-flop: $dir $p is not registered in its pad: $sites" }
@@ -161,6 +172,7 @@ foreach f {util.rpt power_typ.rpt power_max.rpt} {
     }
     close $fh
 }
+if {[llength $idle_pads]} { puts "REV1 NOTE pads the design does not use yet: $idle_pads" }
 if {[llength $bad]} {
     foreach b $bad { puts "REV1 PROBLEM $b" }
     puts "REV1 RESULT: FAIL, no bitstream written"

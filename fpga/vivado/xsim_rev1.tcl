@@ -46,7 +46,7 @@ regsub -all {\\\n} $sh { } flat
 foreach line [split $flat "\n"] {
     if {![regexp {^run_tb\s+([A-Za-z_]\w*)\s+(.*)$} $line - name rest]} continue
     foreach n [array names var] { set rest [string map [list "\$$n" $var($n)] $rest] }
-    lappend tests [list $name $name [regexp -all -inline {\S+} $rest] {} 1800 {}]
+    lappend tests [list $name $name [regexp -all -inline {\S+} $rest] {} 720 {}]
 }
 foreach mf [lsort [glob -nocomplain fpga/sim/rev1/*.f]] {
     set top ""; set files {}; set posts {}; set limit 600; set defs {}
@@ -65,8 +65,8 @@ foreach mf [lsort [glob -nocomplain fpga/sim/rev1/*.f]] {
         }
         if {$top eq ""} { set top $line } else { lappend files $line }
     }
-    # The Icarus limit is for Icarus; compiling takes xsim longer.
-    lappend tests [list [file rootname [file tail $mf]] $top $files $posts [expr {$limit*3 + 300}] $defs]
+    # The Icarus limit, and a little more: with -O0 xsim is about as fast.
+    lappend tests [list [file rootname [file tail $mf]] $top $files $posts [expr {$limit + 120}] $defs]
 }
 
 # Run a tool, keep its output, give up after a time limit.
