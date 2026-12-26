@@ -39,6 +39,10 @@ session**, with file, line, what is wrong and a suggested fix.
 
 Order: M1, M2, M3, C1 start together. Then M4, M5, C2. Then M6. Then M7.
 
+**26 December:** M5 (`link_tx`) moved to the desktop session at its offer; the
+port list agreed for it is in `status/mac.md`. M6 is split: M6A `backchan_rx`
+(with wave 2), M6B `stream_ctrl` (after M4 and M5).
+
 ## Desktop session
 
 | ID | Package | Depends on | Done when |

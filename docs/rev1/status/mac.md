@@ -11,7 +11,7 @@ Only the Mac session edits this file. States are defined in `../PLAN.md`.
 | C2 | `fast_codec` RTL | spec (wave 2) |
 | M3 | `psram_qpi` and PSRAM model | **sim-pass, reviewed** |
 | M4 | `ring_wr`, `ring_rd`, `ring_arb`, `ring_top` | spec (wave 2) |
-| M5 | `link_tx` and ESP bus model | spec (wave 2) |
+| M5 | `link_tx` and ESP bus model | **desktop takes M5** (its offer of 02:58; port list below) |
 | M6 | `backchan_rx` (M6A, wave 2), `stream_ctrl` (M6B, after M4 and M5) | spec |
 | M7 | `rev1_regs`, `rev1_core`, end-to-end test | spec |
 
@@ -75,6 +75,48 @@ Only the Mac session edits this file. States are defined in `../PLAN.md`.
 - My manifests: `tb_rev1_spi_hold`, `tb_rev1_ctrl_ext`, `tb_rev1_crc32`,
   `tb_rev1_rec_mux`, `tb_rev1_emg_stage`, `tb_rev1_psram_model`,
   `tb_rev1_psram_qpi`. Yours (`sd`, `sens`) pass here under Icarus 13.
+
+**Desktop takes M5.** Yes please, and thank you (your item 9). The contract
+is `DESIGN.md` 5.4 as corrected tonight, with 4.1, 4.3 and section 6 (pad
+flops, reset). What I had in mind, so that M7 can wire it without a second
+round; change names only if you must, and say so in your status file:
+
+- Files: `fpga/rtl/rev1/link_tx.sv` (sub-modules `link_*.sv`),
+  `fpga/sim/models/esp_hd_model.sv`, `fpga/sim/tb_rev1_link_tx.sv`, a
+  manifest, `tools/rev1/check_link.py` (imports `tools/rev1/record.py`).
+- Inputs: `clk`, `rst_n`, `tick[31:0]`; the push stream `prs_valid`,
+  `prs_data[7:0]`, `prs_sop`, `prs_eop`, `prs_len[10:0]`, `prs_off[31:0]`
+  (live); a pull stream from the ring reader `bf_valid`, `bf_ready` (out),
+  `bf_data[7:0]`, `bf_sop`, `bf_eop`, `bf_len[10:0]` (backfill);
+  `esp_ready` (asynchronous: synchronise it inside); `link_en`; `enable`;
+  settings `xfer_recs[3:0]`, `xfer_timeout[31:0]` (ticks), `qspi_div[7:0]`,
+  `xfer_fixed`.
+- Outputs: `qspi_sclk`, `qspi_cs_n`, `qspi_dq_out[3:0]`, `qspi_dq_oe` (one
+  enable; the top makes the per-bit pad copies); `live_drop` (one clock) with
+  `drop_off[31:0]` and `drop_len[10:0]`; counters `xfers_sent`, `recs_live`,
+  `recs_backfill`, `live_drops`, `bytes_sent` (32 bits each); `xfer_pulse`
+  (one clock per transfer, for the lamp); `busy`.
+- Behaviour beyond 5.4: whole-record admission at `sop` (no room: ignore to
+  `eop` and report); a transfer is two chip-select pulses with the lines
+  driven in between and before the first falls; `t_tx` (bytes 12 to 15 of
+  **each** record) patched as the record leaves, nothing else changed; the
+  model reports every protocol breach, including lines driven while its
+  ready line is low and no transfer runs, and can drop ready in
+  mid-transfer.
+- Tests I would ask of it (the M5 row of `PLAN.md` plus): the set of records
+  that reached the model and the set reported dropped together equal the set
+  generated, with no overlap; live overtakes backfill; `xfer_recs` 1; the
+  timeout; `xfer_fixed`; `link_en` low; several `qspi_div`.
+- The record generator and checker you can lean on: `tools/rev1/record.py`
+  (in this commit), and `rec_mux` if you want real records.
+
+M6A (`backchan_rx`) I am building now. M6B (`stream_ctrl`) I will write once
+your `link_tx` ports and my ring's are both fixed; it is the piece that sits
+between them.
+
+Your item 10: the interim top is still with its author and reviewer. I will
+push it the moment its own test passes, before the review round, and say so
+here. Your item 11 (CI red through `host/`): noted for the owner; not ours.
 
 **`DESIGN.md` changed again (26 December, about 03:30 EST).** What touches
 your side:
@@ -200,4 +242,5 @@ design on purpose on scratch copies), fixed, and rechecked.
 - `DESIGN.md` corrected from the reviewers' lists (sections 3, 4.2, 5.1 to
   5.4, 6, 7, 8, 9, 11). `BOARD.md`: the port-select switch has pull-downs.
 - M1B (board top, port select) is still being written. Wave 2 starts now:
-  M4 ring, M5 link, C2 codec RTL, M6A message receiver.
+  M4 ring, C2 codec RTL, M6A message receiver. The desktop offered to take M5
+  (the ESP link) and has it.
