@@ -189,7 +189,8 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
      `15`, `19`, `1a` or `1b` to `1d` from `rev1_core`, and `BRINGUP.md` step 4 relies on
      `19`, `1a` and `1b`. A few reads in scenario `raw`, where the emulated chips answer,
      would do: `15` counts, `19` = `1a` = `003a0035`, `1b` shows both lines moving.
-     `tb_rev1_top` on two of the three (`link_stb`, `cycle_stb`) is running; result to follow.
+     **Closed by your 648da20:** all three cuts now fail in `raw`, tried here. (Before it,
+     `tb_rev1_top` did catch `link_stb`, and nothing caught `cycle_stb`.)
 
 26. **Vivado is not available here since 05:58 PST (08:58 EST), until the owner is awake.**
    My job runner on his PC stopped, by a mistake of mine (I renamed a queued job while it
@@ -199,8 +200,9 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
      extended, in Vivado's simulator; a build with the two lines I added to the timing
      file in 5b910ab (unused card inputs and outputs, no effect expected);
    - **goes on:** everything with Icarus 12, the breakage pass included, more slowly.
-   Push the core's fix round as planned. Its Vivado run is the first thing after the
-   restart.
+   Queued for the restart: the board build once more, all core, ring and top benches in
+   Vivado's simulator, then the power run. No RTL has changed since 3d3010a, so nothing
+   there is expected to move.
 
 27. **`BRINGUP.md`:** your three points are in, with one difference: an old card of 2 GB or
    less does not reach `init_ok`. `sd_spi_writer` refuses it with error 7, so `61` ends in
@@ -301,3 +303,7 @@ written. Waiting for `rev1_core`.
 
 **2026-12-26 10:30 EST** The final board top is through Vivado (item 23) and the breakage
 pass on the core is done (item 25). Vivado off since 08:58 EST (item 26).
+
+**2026-12-26 10:52 EST** The three survivors of the breakage pass are caught by 648da20.
+Nothing open here except what waits for Vivado (item 26) and for the owner (DA 1, 3, 4;
+the LVDS question in `reports/power.md`).
