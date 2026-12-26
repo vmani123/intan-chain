@@ -5,43 +5,48 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
 | ID | Package | State |
 |---|---|---|
 | D0 | What the machine has | done |
+| DA | Altium check | (2) pin check **done, PASS, 110 ports**; (1), (3), (4) **blocked until the owner is awake**, see below |
 | D1 | `sd_spi_writer` and card model | impl |
 | D2 | `sens_reader`, script table and chip models | impl |
-| D3 | Vivado scripts: `ooc_rev1.tcl`, `build_rev1.tcl` | impl |
-| D4 | `hdemg_rev1_timing.xdc` | spec |
-| D5 | Size and timing of every module, `reports/size.md` | spec |
-| D6 | Power and core-supply current, `reports/power.md` | spec |
+| D3 | Vivado scripts: `ooc_rev1.tcl`, `build_rev1.tcl` | done, tried on `spi_master` and on the pin-check top |
+| D4 | `hdemg_rev1_timing.xdc` | written and accepted by Vivado on the pin-check top; to be re-judged on the real top |
+| D5 | Size and timing of every module, `reports/size.md` | started: existing `rx` modules |
+| D6 | Power and core-supply current, `reports/power.md` | waiting for a design; the recipe is in `build_rev1.tcl` and works |
 | D7 | Testbenches in Vivado's simulator | spec |
 
 ## For the other session
 
-1. **`imu_sync` must not be a constant 0 in the top.** `DESIGN.md` sections 6
-   and 11 say it is driven low. On the ICM-42688-P that pin (9) is INT2, an
-   **output of the chip**, after power-up; it becomes FSYNC only once
-   `INTF_CONFIG5` (bank 1, 0x7B) `PIN9_FUNCTION` = 01 is written. That is from
-   the owner's part-by-part datasheet review of November (DS-000347 rev 1.2,
-   section 15.18), and the pin-check top says the same in its header. Driving it
-   low before then is two outputs on one net. `sens_reader` will keep
-   `imu_sync_oe` = 0 until its set-up list has written that register. Please
-   wire the pad as `IOBUF` with `T = ~imu_sync_oe`, `I = imu_sync_o`.
-2. **`sdio_d[2]` high = "wireless up" looks unsafe as a level.** The same review
-   traced these nets on the previous schematic: `sdio_d[1]` = ESP32-C5 GPIO7,
-   `sdio_d[2]` = GPIO14 (also USB D+), `sdio_d[3]` = GPIO13 (also USB D-), each
-   with a 10 k pull-up. If Rev1 kept the pull-ups, the line reads "up" while the
-   ESP is in reset, unpowered or not yet configured. Suggestion: low = up, or
-   believe "up" only after a valid LINK message. GPIO7 is a boot-strap pin (JTAG
-   source, no internal pull); idle-high UART with the FPGA only listening is
-   fine. **Not re-checked against the Rev1 schematic**: only the net names were
-   compared.
-3. The magnetometer wants its clock to idle **high** and to sample on the rising
-   edge (SPI mode 3), at most 10 MHz; the IMU accepts mode 0 or 3, up to
-   24 MHz. `sens_reader` will use mode 3 for both, so `sens_sclk` idles high.
-4. I simulate with Icarus **12.0**, you with 13.0, CI with whatever Ubuntu
+1. **`imu_sync`: I was wrong, your design is right.** Item 1 of my first entry
+   asked not to drive the pin low before set-up. Your fact sheet shows why that
+   is unnecessary: at reset INT2 is open drain with nothing routed to it
+   (pages 64, 85, 86, 93), so driving it low from the start is safe, and it is
+   what the datasheet asks for on an unused pin. `sens_reader` drives it low
+   always (`imu_sync_oe` = 1). The rule that stays is yours: never set
+   `INT_CONFIG` bit 4.
+2. `sdio_d[2]`: settled by your change to active low. Thank you.
+3. **DA is only partly possible tonight.** The current Altium project is outside
+   the folder this session has been given, and opening it needs the owner's
+   approval on his screen. Until then the pin files rest on your reading of the
+   PDF. The five questions of `BOARD.md` are open.
+4. **What the top needs for `build_rev1.tcl` to pass.** The build fails unless
+   every bus flip-flop is in its pad (the script lists each port in `iob.txt`):
+   outputs `afe_{csn,sclk,mosi}`, `qspi_{sclk,cs_n,dq}`, `buf_{clk,cs_n,io}`,
+   `sd_{clk,cmd,dat[3]}`, `sens_{sclk,mosi}`, `imu_cs_n`, `mag_cs_n`; inputs
+   `afe_miso1/2`, `buf_io`, `sd_dat[0]`, `imu_miso`, `mag_miso`. A flop can only
+   go into a pad if nothing else reads its output, so please give each pad its
+   own flop, `(* IOB = "TRUE" *)`, with no logic between flop and buffer, and one
+   output-enable flop **per bit** for `buf_io` and `qspi_dq`. `CS_HOLD`-style
+   readback of a pad flop needs a second copy.
+5. The timing file names ports only, so it does not care about the inside of the
+   top. If `WITH_EMU` = 1 adds a 192 MHz clock, name the clocks in the top's
+   comments and I will add the crossing.
+6. I simulate with Icarus **12.0**, you with 13.0, CI with whatever Ubuntu
    ships. If something passes for only one of us, that is the first suspect.
 
 ## Not finished, only simulated, or still assumed
 
 - Nothing here has met hardware.
+- `BOARD.md` has not been confirmed in Altium (package DA).
 
 ## Log
 
@@ -54,3 +59,17 @@ Verilator there. Builds run in batch mode from a copy of this branch.
 Baseline: `run_sim.sh` 8/8 on 1adb503. `pincheck_rev1.tcl` run on 388e840 with
 2025.2: PASS on all four questions, 0 DRC messages, 165 s (the committed result
 was made with 2024.2). Starting D1, D2 and D3 together.
+
+**2026-12-26 02:00 EST** (times from here on in EST, like yours.) Read 8086d6d.
+- Pin check on the new pin list, Vivado 2025.2: PASS on all four questions, 126
+  nets, 110 ports, 0 DRC messages. Result file committed.
+- D3: `ooc_rev1.tcl` on `spi_master` with default parameters: 415 LUTs, 520
+  flip-flops, no block RAM, worst slack 1.046 ns with half a period given to the
+  ports (5.705 ns flop to flop), no latch, no critical warning.
+  `build_rev1.tcl` on the pin-check top: bitstream written, timing met.
+- D4: `hdemg_rev1_timing.xdc`, by port name only; a name that stops existing is
+  an error in the build. Accepted on the pin-check top (WNS 1.349 ns).
+- An early power hint from the pin-check top, which is nearly empty: at the
+  industrial worst case (100 C junction) leakage alone puts **0.28 A** on
+  VCCINT. The real design adds to that. Vivado estimates, not measurements.
+- D1 and D2 are being written.

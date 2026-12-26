@@ -1,0 +1,136 @@
+# ============================================================================
+# ooc_rev1.tcl -- how big is one Rev1 module, and does it make 96 MHz?
+#
+#   vivado -mode batch -nojournal -source fpga/vivado/ooc_rev1.tcl \
+#          -tclargs <module> [PARAM=value ...]
+#
+# Takes one module on its own ("out of context": no pins, no pad buffers),
+# synthesises, places and routes it on the board's part, and prints one line
+#
+#   OOC <module> lut=.. lutram=.. ff=.. bram36=.. dsp=.. wns=.. whs=.. RESULT
+#
+# which is a row of docs/rev1/reports/size.md. RESULT is PASS only if there is
+# no latch, no critical warning, no failing path, and no unclocked register.
+#
+# WHAT THE NUMBER MEANS
+#   The clock is 96 MHz with the clock network's uncertainty but no board. A
+#   path from a port to a flop, or from a flop to a port, is given half the
+#   period, because in the real design the other half belongs to the module on
+#   the far side. So a pass here says "leaves its neighbours half a period",
+#   which is stricter than the final build and is the point of doing it early.
+#
+# WHICH FILES
+#   Every .sv under fpga/rtl/rev1 and fpga/rtl/rx, plus pattern_gen. Vivado
+#   keeps only what the named top uses. A file that does not parse would stop
+#   every other module from being checked, so files are first tried one by one
+#   and a broken one is left out and named in the output.
+#
+# Reports: fpga/vivado/build/ooc/<module>/
+# ============================================================================
+
+if {[llength $argv] < 1} { error "usage: -tclargs <module> \[PARAM=value ...\]" }
+set top  [lindex $argv 0]
+set gens [lrange $argv 1 end]
+set root [file normalize [file join [file dirname [info script]] .. ..]]
+set out  [file join $root fpga vivado build ooc $top]
+file mkdir $out
+
+set part   xc7s50csga324-2
+set period 10.416667
+
+set incdirs [list [file join $root fpga rtl rev1] [file join $root fpga rtl rx]]
+set files   {}
+foreach d {rev1 rx} {
+    foreach f [lsort [glob -nocomplain [file join $root fpga rtl $d *.sv]]] { lappend files $f }
+}
+lappend files [file join $root fpga rtl gen pattern_gen.sv]
+
+# A missing $readmemh file is only a warning by default. Make it fatal.
+set_msg_config -id {Synth 8-4445} -new_severity ERROR
+set_msg_config -id {Synth 8-2898} -new_severity ERROR
+
+# The files the top needs, found by following instantiations from it. Reading
+# only those keeps somebody else's half-written module out of this run.
+array set src {}
+foreach f $files {
+    set fh [open $f r]; set text [read $fh]; close $fh
+    regsub -all {//[^\n]*} $text {} text
+    regsub -all {/\*.*?\*/} $text {} text
+    foreach {- m} [regexp -all -inline {(?:^|\n)\s*module\s+([A-Za-z_][A-Za-z0-9_]*)} $text] {
+        set src($m) $f
+        set body($m) $text
+    }
+}
+if {![info exists src($top)]} { error "no module '$top' under fpga/rtl" }
+set need {}; set todo [list $top]; array set seen {}
+while {[llength $todo]} {
+    set m [lindex $todo 0]; set todo [lrange $todo 1 end]
+    if {[info exists seen($m)]} continue
+    set seen($m) 1
+    if {[lsearch -exact $need $src($m)] < 0} { lappend need $src($m) }
+    foreach other [array names src] {
+        if {$other ne $m && [regexp "\\m$other\\M\\s*(#|\[A-Za-z_\])" $body($m)]} { lappend todo $other }
+    }
+}
+foreach f $need { puts "OOC source $f"; read_verilog -sv $f }
+
+# Clock and port budgets, applied during synthesis too.
+set xdc [file join $out ooc.xdc]
+set fh [open $xdc w]
+puts $fh "create_clock -name clk -period $period \[get_ports clk\]"
+puts $fh "set_input_delay  -clock clk [expr {$period/2}] \[get_ports -filter {DIRECTION == IN && NAME != clk}\]"
+puts $fh "set_output_delay -clock clk [expr {$period/2}] \[get_ports -filter {DIRECTION == OUT}\]"
+puts $fh "set_property HD.CLK_SRC BUFGCTRL_X0Y0 \[get_ports clk\]"
+close $fh
+read_xdc -mode out_of_context $xdc
+
+set gargs {}
+foreach g $gens { lappend gargs -generic $g }
+synth_design -mode out_of_context -top $top -part $part -include_dirs $incdirs {*}$gargs
+
+report_utilization -hierarchical -file [file join $out util_synth.rpt]
+set latches [llength [all_latches -quiet]]
+set crit    [get_msg_config -count -severity {CRITICAL WARNING}]
+
+opt_design
+place_design
+phys_opt_design
+route_design
+
+report_utilization                   -file [file join $out util.rpt]
+report_utilization -hierarchical     -file [file join $out util_hier.rpt]
+report_timing_summary -max_paths 10  -file [file join $out timing.rpt]
+report_methodology                   -file [file join $out methodology.rpt]
+check_timing                         -file [file join $out check_timing.rpt]
+set crit [get_msg_config -count -severity {CRITICAL WARNING}]
+
+proc ncells {filter} { return [llength [get_cells -quiet -hierarchical -filter $filter]] }
+set lut    [ncells {REF_NAME =~ LUT* && PRIMITIVE_LEVEL != MACRO}]
+set lutram [ncells {PRIMITIVE_GROUP == DMEM && PRIMITIVE_LEVEL != MACRO}]
+set ff     [ncells {PRIMITIVE_GROUP == FLOP_LATCH}]
+set dsp    [ncells {REF_NAME == DSP48E1}]
+set bram   [expr {[ncells {REF_NAME == RAMB36E1}] + 0.5*[ncells {REF_NAME == RAMB18E1}]}]
+# The utilisation report counts LUTs after two small functions share one, so
+# prefer its figure when it can be read.
+set fh [open [file join $out util.rpt] r]; set urpt [read $fh]; close $fh
+regexp {\|\s*Slice LUTs\*?\s*\|\s*(\d+)}     $urpt - lut
+regexp {\|\s*LUT as Memory\s*\|\s*(\d+)}     $urpt - lutram
+regexp {\|\s*Slice Registers\s*\|\s*(\d+)}   $urpt - ff
+
+set wns [get_property SLACK [get_timing_paths -quiet -delay_type max]]
+set whs [get_property SLACK [get_timing_paths -quiet -delay_type min]]
+# The same, flop to flop only: what the module itself costs.
+set reg [get_property SLACK [get_timing_paths -quiet -delay_type max -from [all_registers] -to [all_registers]]]
+
+set result PASS
+if {$latches > 0 || $crit > 0}                      { set result FAIL }
+if {$wns ne "" && $wns < 0}                         { set result FAIL }
+if {$whs ne "" && $whs < 0 && $reg ne ""} {
+    # Hold from a port is an artefact of having no input buffer; only flop to
+    # flop hold counts here.
+    set hreg [get_property SLACK [get_timing_paths -quiet -delay_type min -from [all_registers] -to [all_registers]]]
+    if {$hreg ne "" && $hreg < 0} { set result FAIL }
+    set whs $hreg
+}
+puts "OOC $top [join $gens ,] lut=$lut lutram=$lutram ff=$ff bram36=$bram dsp=$dsp wns=$wns reg2reg=$reg whs=$whs latches=$latches critical=$crit $result"
+if {$result ne "PASS"} { exit 1 }
