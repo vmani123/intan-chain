@@ -36,7 +36,7 @@ module tb_rev1_core #(
     parameter int SCEN = 0
 );
 
-    localparam int EXPECTED_CHECKS = (SCEN == 0) ? 20 : (SCEN == 5) ? 8 : 7;
+    localparam int EXPECTED_CHECKS = (SCEN == 0) ? 26 : (SCEN == 5) ? 8 : 7;
 
     localparam int BAUD    = 6_000_000;
     localparam int BC_BAUD = 3_000_000;
@@ -189,6 +189,10 @@ module tb_rev1_core #(
     integer early_edges = 0, pulses = 0;
     always @(p_qcs) if (rst_n && !streamed) early_edges = early_edges + 1;
     always @(posedge clk) if (rst_n && xfer_pulse) pulses = pulses + 1;
+
+    // CS cycles on the pin since reset, counted outside the design
+    integer cs_falls = 0;
+    always @(negedge p_spi_cs) if (rst_n) cs_falls = cs_falls + 1;
 
     // ready gaps (scenario 0)
     reg     gaps_on = 1'b0;
@@ -538,6 +542,60 @@ module tb_rev1_core #(
         end
     endtask
 
+    // ---------------- the headstage link check (scenario 0) ----------------
+    // Registers 15 to 1D, with the emulators as the source. The expected values
+    // and the reasoning are those of tb_rx_top.sv, part (e).
+    reg [31:0] mid_cycles, mid_checks, mid_edges0, mid_edges1;
+
+    task sample_link_counts;                 // while sweeps run
+        begin
+            rd(8'h15); mid_cycles = q;
+            rd(8'h16); mid_checks = q;
+            rd(8'h1C); mid_edges0 = q;
+            rd(8'h1D); mid_edges1 = q;
+        end
+    endtask
+
+    // once sampling has stopped, and before anything clears the counters: what
+    // ran since reset is the diagnostic list of six and then whole sweeps
+    task check_link;
+        reg [31:0] cycles, checked, edges0, edges1;
+        begin
+            rd(8'h15); cycles  = q;
+            rd(8'h16); checked = q;
+            rd(8'h1C); edges0  = q;
+            rd(8'h1D); edges1  = q;
+            $display("  SPI_CYCLES %0d then %0d, LINK_CHECKS %0d then %0d, CS falls %0d",
+                     mid_cycles, cycles, mid_checks, checked, cs_falls);
+            chk(mid_cycles > 32'd0 && cycles > mid_cycles &&
+                mid_checks > 32'd0 && checked > mid_checks,
+                "link: SPI_CYCLES and LINK_CHECKS climb");
+            // 35 commands a sweep, one check a sweep
+            chk(cycles === cs_falls && cycles === 32'd35 * checked + 32'd6,
+                "link: SPI_CYCLES counts every CS cycle");
+
+            ok = 1'b1;
+            expect_reg(8'h17, 32'd0);
+            expect_reg(8'h18, 32'd0);
+            chk(ok && checked > 32'd0, "link: no LINK_ERR at this phase");
+
+            // READ(59), the A/B marker: module B 003A, module A 0035
+            ok = 1'b1;
+            expect_reg(8'h19, 32'h003A_0035);
+            expect_reg(8'h1A, 32'h003A_0035);
+            chk(ok, "link: LINK_LAST0/1 read the A/B marker");
+
+            // bits 5:4 are the levels right now; no loopback, so bit 8 is 0
+            rd(8'h1B);
+            chk((q & ~32'h0000_0030) === 32'h0000_000F,
+                "miso: both lines seen low and high");
+
+            chk(mid_edges0 > 32'd0 && edges0 > mid_edges0 &&
+                mid_edges1 > 32'd0 && edges1 > mid_edges1,
+                "miso: MISO_EDGES0/1 climb");
+        end
+    endtask
+
     // ---------------- the scenarios ----------------
     task scen_raw;
         reg [31:0] frames, over;
@@ -552,6 +610,7 @@ module tb_rev1_core #(
             #100_000;                        // a held list would have played
             rd(8'h23);
             chk(q === 32'd4, "diag go while running: rejected, not done");
+            sample_link_counts;
             #400_000;
             run_set(1'b0);
             rd(8'h13);
@@ -561,6 +620,7 @@ module tb_rev1_core #(
             expect_reg(8'h23, 32'd4);        // stopping does not start it either
             diag_answers;
             chk(ok, "diag go while running: nothing ran");
+            check_link;
             wr(8'h00, 32'd2);                // CTRL bit 1
             #10_000;
             rd(8'h10); frames = q;
