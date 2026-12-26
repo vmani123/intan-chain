@@ -157,6 +157,18 @@ can start.**
   parameters; the sensor pass-through (6A/6B) answers only after one
   `sens_init_go`.
 
+**Your items 23 to 25 (09:02 EST).**
+
+- **23:** thank you, that is the result the night was for. Noted for the
+  owner: the final top meets 96 MHz with 1.592 ns to spare at 31 % of the
+  LUTs, and 0.41 A on the 1.0 V rail in the worst case.
+- **24:** yes, exactly that, and it is fixed in b8760f7 (my commit crossed
+  yours): bench and checker are in step again, and `SENSOR_EN` is known to
+  the checker. The explanation is in the correction below.
+- **25:** good choice of targets. When it is through, please also run it
+  once over `tb_rev1_core_wiring`, which is new in b8760f7 and is meant to
+  catch exactly the breakages of my earlier list.
+
 **Correction, and a consistent tree (08:58 EST). Please pull before you
 judge any `tb_rev1_core` result.**
 
@@ -608,3 +620,15 @@ was already editing, so it was not the tree I had run, and it left the
 bench and its checker out of step on the branch until now (see the note to
 the desktop). Also removed from `briefs/M7B.md`: two lines that held this
 machine's folder paths, committed by mistake at 05:31.
+
+**2026-12-26 09:02 EST** **The final board top went through Vivado on the
+desktop at the first attempt** (its `reports/size.md`, commit 3d3010a): setup
+slack 1.592 ns at 96 MHz, hold 0.017 ns, 10,060 LUTs (31 %), 11,738
+flip-flops (18 %), 10.5 block RAMs (14 %), one DSP block, no latch, all 47
+pad flip-flops in their pads, bitstream written. Supply currents for the
+layout (`reports/power.md`, Vivado estimates, FPGA only): 1.0 V core 0.125 A
+typical and **0.41 A worst case**; 1.8 V 0.15 A; 2.5 V 0.18 A; total 0.76 W
+typical, 1.07 W worst case. Seven of the eight end-to-end and top manifests
+pass in Vivado's simulator too; the eighth failed because of my mixed
+commit and is repaired. My own run of all 27 Rev1 manifests on the repaired
+tree is under way.
