@@ -1,6 +1,7 @@
 # simulation build products
 fpga/sim/*.vvp
 fpga/sim/*.vcd
+fpga/sim/rev1/build/
 # Vivado
 fpga/vivado/*.jou
 fpga/vivado/*.log

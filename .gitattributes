@@ -1,0 +1,11 @@
+# Two machines with different operating systems commit to this repository.
+# Source files are stored and checked out with LF line endings on both, so a
+# shell script or a manifest edited on Windows still runs in CI.
+*.sv   text eol=lf
+*.svh  text eol=lf
+*.sh   text eol=lf
+*.py   text eol=lf
+*.tcl  text eol=lf
+*.xdc  text eol=lf
+*.f    text eol=lf
+*.md   text eol=lf

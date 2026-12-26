@@ -117,8 +117,17 @@ echo "############################################################"
 
 if [ "$failed" -eq 0 ]; then
     echo "SUMMARY: ${#names[@]}/${#names[@]} testbenches passed."
-    exit 0
 else
     echo "SUMMARY: at least one testbench failed."
+fi
+
+# The Rev1 board's testbenches keep one manifest each in fpga/sim/rev1/, and
+# their own runner, so adding one never means editing this file.
+rev1_rc=0
+./fpga/sim/run_rev1_sim.sh || rev1_rc=$?
+
+if [ "$failed" -eq 0 ] && [ "$rev1_rc" -eq 0 ]; then
+    exit 0
+else
     exit 1
 fi
