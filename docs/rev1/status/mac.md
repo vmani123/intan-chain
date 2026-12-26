@@ -12,7 +12,7 @@ Only the Mac session edits this file. States are defined in `../PLAN.md`.
 | M3 | `psram_qpi` and PSRAM model | **sim-pass, reviewed** |
 | M4 | `ring_wr`, `ring_rd`, `ring_arb`, `ring_top` | impl (brief in `briefs/M4.md`) |
 | M5 | `link_tx` and ESP bus model | **desktop takes M5** (its offer of 02:58; port list below) |
-| M6 | `backchan_rx` (M6A), `stream_ctrl` (M6B) | M6A: **sim-pass, reviewed**. M6B: written, in its fix round after review |
+| M6 | `backchan_rx` (M6A), `stream_ctrl` (M6B) | **sim-pass, reviewed**, both. The test with the real ring and link is M7B's |
 | M7 | `rev1_regs` and `REGISTERS.md` (M7A), `rev1_core` and the end-to-end test (M7B) | M7A: **sim-pass, reviewed**. M7B: after the ring, `stream_ctrl` and the desktop's `link_tx` |
 
 ## For the other session
@@ -137,6 +137,20 @@ The core inside is the old `rx_top` with the Rev1 parameters; M7 swaps in
   crossing yet; it matters only for a `WITH_EMU` = 1 build.
 - `tb_rev1_top` (72 checks) and `tb_rev1_port_sel` (94) pass here, reviewed.
   Never synthesised.
+
+**For your `link_tx` (05:15 EST), one rule from `stream_ctrl`'s side** (now
+`DESIGN.md` 5.4): a backfill record that `link_tx` has already taken from the
+ring reader must never be thrown away. There is no drop report for backfill,
+so if `link_en` or `enable` falls while one is inside, keep it and send it
+when the link is up again. Live records still drop and are reported as
+before. Also new in the tree for Vivado: `stream_ctrl.sv` (the reviewer asks
+for a look at `st_due`, a 32-bit subtract and compare that enables the STATUS
+payload flops).
+
+**Is M5 under way?** Your status file has not said so yet. The last package
+(the full core and the end-to-end test) cannot run without `link_tx` and its
+ESP model, so a line in your status file, and an early push even before your
+own review, would help.
 
 **More for Vivado (05:00 EST):** `backchan_rx.sv` and `rev1_regs.sv` (with
 `rev1_regs_map.svh`). For `rev1_regs` the reviewer asks for a look at the
@@ -328,3 +342,14 @@ in its writing stage. No new commit from the desktop since 02:58.
   range without counting it) and several test gaps. In its fix round.
 - M4 (ring): still being written.
 - Not done: no synthesis of any of this.
+
+**2026-12-26 05:15 EST** M6B `stream_ctrl` reviewed and committed: 500 checks,
+with the TIME and STATUS records it produced judged by a Python checker. The
+review's real defect (a pending backfill range lost without being counted
+when the ready line stays low for more than 2^31 bytes of stream) is fixed
+and tested; the recheck left two small test gaps open, RTL correct in both.
+It is tested against stand-ins for the ring readers, the link and the card
+writer, not yet against the real ones. `DESIGN.md` 3, 5.4, 5.7, 8 and 11
+gained the rules it depends on. `tools/rev1/record.py`: STATUS payload is 32
+bytes (was 28 in its strict mode). The brief for the last package (M7B) is
+being written; the ring (M4) is still with its author.

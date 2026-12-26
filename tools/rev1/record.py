@@ -115,7 +115,7 @@ def _strict_faults(rec):
         yield "SENSOR device %d payload_len %d" % (rec.n_ch, n)
     if rec.type == TIME and n != 12:
         yield "TIME payload_len %d" % n
-    if rec.type == STATUS and n != 28:
+    if rec.type == STATUS and n != 32:
         yield "STATUS payload_len %d" % n
     if rec.type in (SENSOR, TIME, STATUS) and rec.flags:
         yield "flags 0x%02X on type %d" % (rec.flags, rec.type)
@@ -224,7 +224,7 @@ def check(buf, *, first_offset=None, first_seq=None, seq_resets=0, count=None,
 _SELF_PLAN = (
     # type, n_ch, payload bytes
     (RAW16, 128, 256), (SENSOR, 0, 14), (SENSOR, 1, 7), (TIME, 0, 12),
-    (STATUS, 0, 28), (COMPRESSED, 128, 0), (COMPRESSED, 128, 1), (SENSOR, 0, 2),
+    (STATUS, 0, 32), (COMPRESSED, 128, 0), (COMPRESSED, 128, 1), (SENSOR, 0, 2),
     (SENSOR, 1, 3), (TIME, 0, 4), (RAW16, 128, 255), (STATUS, 0, 256),
     (RAW16, 128, 256),
 )

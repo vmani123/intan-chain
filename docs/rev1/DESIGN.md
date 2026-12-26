@@ -159,7 +159,7 @@ Payloads:
 | COMPRESSED | Codec bitstream for one sample, at most 252 bytes (`docs/rev1/CODEC.md`, written by work package C1). A sample that does not shrink is sent RAW16 |
 | SENSOR | The bytes read from the device, in bus order, which is **high byte first** within each value (unlike the rest of the record). IMU: 14 bytes (temperature, accelerometer X Y Z, gyroscope X Y Z, each 16-bit signed). Magnetometer: 7 bytes (the top 16 bits of X, Y, Z, then one byte holding the low 2 bits of each; unsigned). `t_cap` is the tick of the data-ready edge |
 | TIME | `unix_s` u32, `ms` u16, 0 u16, `emg_seq` u32 (the frame counter when the time message arrived). `t_cap` = tick of arrival |
-| STATUS | `ack_off`, `oldest_off`, `live_drops`, `ring_drops`, `backfill_lost`, `sd_sector`, `state`, `emg_overruns`: eight u32 |
+| STATUS | `ack_off`, `oldest_off`, `live_drops`, `ring_drops`, `backfill_lost`, `sd_sector`, `state`, `emg_overruns`: eight u32, all sampled in the same clock. `ack_off` is the last ACK accepted, as sent. The bits of `state` are listed in `REGISTERS.md` and `briefs/M6B.md` section 3.7 |
 
 KEYFRAME: the codec's state is reset before a keyframe and the keyframe itself
 is always RAW16, so a decoder that lost records can start again at the next one.
@@ -399,6 +399,10 @@ clock by clock and every number below with its page.
   `MAX_XFER`, for firmware that wants one length.
 - `link_en` input: when low (ESP says wireless is down) nothing is sent; live
   records then drop and are backfilled later.
+- **A backfill record already taken from the ring reader is never thrown
+  away.** There is no drop report for backfill, so when `link_en` or `enable`
+  falls with a backfill record inside `link_tx`, it is kept and sent when the
+  link is up again. (`stream_ctrl` counts on this.)
 - Data-line drive (`dq_oe`): the four data lines are driven during a
   transfer, and held low between transfers while `esp_ready` is high. When
   `esp_ready` is low and no transfer is running they are released:
@@ -566,12 +570,31 @@ list", "Sample read", "Per-sample sequence").
 ### 5.7 `backchan_rx`, `stream_ctrl`
 
 Section 8 for the messages. `stream_ctrl` keeps one backfill range
-`[bf_from, bf_to)`: a live drop starts or extends it; a range request replaces
-or queues behind it; reader A works through it. It starts and stops reader B
+`[bf_from, bf_to)`: a live drop starts or extends it; a range request becomes
+the range when none is pending and otherwise waits in a one-deep queue;
+reader A works through it. It starts and stops reader B
 for the card (`sd_mode`: 0 off, 1 record everything, 2 spill when
 `esp_ready` has been low or the link reported down for longer than
 `spill_ticks`). It produces TIME records on a time message and STATUS records
 every `status_period` ticks (0 = never).
+
+Built in work package M6B; `briefs/M6B.md` has the exact rules. Three that
+reach outside the module:
+
+- **Offsets are compared as signed differences, which only works within
+  2^31 bytes.** At 568 kB/s the stream passes that in 63 minutes, so every
+  stored offset (the range, the queue, the last ACK) is moved along with
+  `oldest_off` as the ring advances.
+- **The card path needs a drain.** When a card session dies in mid-record,
+  the card writer never takes the rest of the record reader B is sending and
+  the reader would stay busy for ever. `stream_ctrl` gives `sd_drain`;
+  `rev1_core` wires `rdb_ready = d_ready || sd_drain` and
+  `d_valid = rdb_valid && !sd_drain`.
+- Card order: `sess_start`, wait for `sess_open`, then start reader B; to
+  close, stop reader B, wait for its `done`, then `sess_stop`.
+- "Byte `p` of a session is stream offset `sess_s0_off + p`" (section 5.5)
+  holds only until a reader skips; after a skip the card image has a jump,
+  which the records' own `offset` fields show.
 
 ---
 
@@ -675,8 +698,8 @@ and every item below is off by default.
 
 | Type | Payload | Effect |
 |---|---|---|
-| `01` ACK | `off` u32 | everything below this offset has reached the PC |
-| `02` RANGE | `from` u32, `to` u32 | backfill these offsets from the PSRAM |
+| `01` ACK | `off` u32 | everything below this offset has reached the PC. Must be a record boundary. An ACK beyond what has been written is ignored and counted |
+| `02` RANGE | `from` u32, `to` u32 | backfill these offsets from the PSRAM. `from` must be the offset of a record (an `offset` field the PC has seen, or the end of one): a start inside a record makes the reader skip to its next index entry, up to 64 kB further on |
 | `03` TIME | `unix_s` u32, `ms` u16 | wall-clock time now; the FPGA emits a TIME record |
 | `04` LINK | `state` u8 | 0 = wireless down, 1 = up |
 
@@ -783,6 +806,8 @@ corrected in one place.
 | `SPI_DIV` 1 on real headstages | legal by the datasheet, not yet proven; reset value is 3 |
 | Codec ratio on this board | the public data sets rank codecs but do not predict the board's rate; channel order matters (shuffled channels: 1.51 instead of 1.64). Measure on board recordings before the format is frozen |
 | FPGA reset as seen in the records | the records alone do not always show that the FPGA was reset; the PC and card software must keep data from before and after a reset apart (`CODEC.md` section 6) |
+| One backfill range | a small RANGE for old data followed by one live drop makes the range run from the old data to now, most of it already delivered; on a slow link the reader can then be overtaken. A second range for live drops would fix it. Not built |
+| Card spill with firmware that sends no ACK | "oldest data not yet acknowledged" is then the oldest data in the ring, so each spill session starts with up to 32 MB that was mostly delivered |
 | Reset during a sensor transfer | `sens_sclk` goes high and `sens_mosi` low together, which can break the data-line rule of section 5.6 once. Not expected to matter; watch for it on the bench |
 
 A simulation model written from the same assumption as the design proves the

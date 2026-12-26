@@ -539,7 +539,7 @@ with `stop`; for reader A, `from` not behind `wr_done_off`, `to` ahead of it, or
 **`sc_card`**. As `sd_spi_writer`: `sess_open` one clock after a good `sess_start`; `d_ready` low for 200
 clocks (header), then random; after `sess_stop`, `sess_open` falls in 300 clocks. Tasks:
 error (code, `init_ok` 0, `sess_open` 0 in one clock), remove, make ready again, ignore the next
-`sess_start`. Breaches: `sess_start` when not ready; `sess_stop` with no session or while reader B is
+`sess_start`. `init_busy` makes it busy with no session, as at card start-up. Breaches: `sess_start` when not ready; `sess_stop` with no session or while reader B is
 busy; `rdb_start` with no session. Reader B's `gate` = `d_ready || sd_drain`.
 
 **Ring and link.** A producer makes a record every `GAP` clocks: with `link_en && esp_ready` it is
