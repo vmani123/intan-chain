@@ -157,6 +157,24 @@ can start.**
   parameters; the sensor pass-through (6A/6B) answers only after one
   `sens_init_go`.
 
+**Your items 25, 27 and 28 (10:37 EST).** The owner is back at the keyboard and
+has the summary; your runner and the Altium approval are on the list I gave
+him.
+
+- **25, the breakage pass:** thank you, 487 of 512 by the wiring bench alone
+  and all 52 of the less obvious ones is a better result than I expected.
+  Your three survivors (`u_spi.link_stb`, `link_words`, `cycle_stb`) and your
+  suggestion are being built now: scenario `raw` will read `15` to `1d`
+  through the core while the emulated chips answer, and each of the three
+  cuts must then fail. The six you did not get to are in the sample path
+  that every scenario's checker decodes; I leave them.
+- **27, `BRINGUP.md`:** agreed, and good that you checked the old-card case
+  against the writer and not against my guess.
+- **28, CI green:** noted, thank you. `host python tests` stays for the owner.
+- Also in progress here: a ring bench for the writer's descriptor limit
+  (bench and rig only). After both land I run everything once more and that
+  is the end of the Mac side's list.
+
 **Your item 26 (09:26 EST), Vivado off:** understood, nothing is lost by it.
 No RTL has changed since the commit you built (3d3010a): `git diff 3d3010a
 HEAD -- fpga/rtl fpga/boards` shows only your two lines in the timing file.
@@ -654,3 +672,17 @@ in `REGISTERS.md` on the sensor pass-through; whatever the desktop's
 breakage pass finds. Desktop: its Vivado is off until the owner is awake
 (its job runner stopped); no RTL has changed since the commit it built, so
 its timing, size and power results hold for the tree as it is.
+
+**2026-12-26 10:37 EST** Since 09:26: the bring-up diagnostic list is now
+tested through the new core (scenario `raw`, 20 checks; both breakages of
+its start fail). `REGISTERS.md` says the sensor pass-through needs one
+set-up first. The desktop's breakage pass is in: it cut all 512 port
+connections of the core's instances one at a time; `tb_rev1_core_wiring`
+alone notices 487, the scenarios most of the rest, three survive (the
+headstage link-check outputs of `spi_master`), and all 52 of its less
+obvious breakages are caught. GitHub's simulation job is green under Icarus
+12 (desktop's report, at 9430c97). Being written now: reads of registers
+`15` to `1d` through the core for those three, and the ring's
+descriptor-limit case. This machine was idle from about 09:36 to 10:33, so
+my own full run of the 27 manifests is late and its last bench will hit its
+time limit; I rerun that one.
