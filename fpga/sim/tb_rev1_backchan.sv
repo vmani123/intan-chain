@@ -18,7 +18,7 @@ module tb_rev1_backchan;
 
     parameter integer SEED = 1;
 
-    localparam integer EXPECTED_CHECKS = 1404;
+    localparam integer EXPECTED_CHECKS = 1405;
 
     integer checks = 0;
     integer errors = 0;
@@ -427,6 +427,14 @@ module tb_rev1_backchan;
         fast.send_byte(8'h55, 1'b1);
         fast.quiet_line;
         fast.expect_delta(0, 0, 0, 0, 2, "count_gap");
+
+        // count_gap_bad: a byte with a bad stop bit restarts the gap counter.
+        fast.snap;
+        fast.send_byte(8'h55, 1'b0);
+        fast.quiet_line;
+        fast.send_byte(8'h55, 1'b0);
+        fast.quiet_line;
+        fast.expect_delta(0, 0, 0, 0, 2, "count_gap_bad");
 
         // gap_ok, gap_bad
         for (j = 0; j < 2; j = j + 1) begin

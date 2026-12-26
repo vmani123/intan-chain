@@ -421,3 +421,13 @@ compile error that turned GitHub's simulation job red (`tb_rev1_port_sel`),
 and three benches that failed only in Vivado's simulator (`tb_rev1_rec_mux`,
 `tb_rev1_ctrl_ext`, `tb_rev1_psram_qpi`); all four pass here again.
 `REGISTERS.md`: what `XFER_TIMEOUT` = 0 does.
+
+**2026-12-26 06:05 EST** The five small test gaps the rechecks left open are
+closed (bench changes only, no RTL): `tb_rev1_backchan` 1,405 checks (a byte
+with a bad stop bit restarts the gap counter), `tb_rev1_regs` 2,205 (the value
+just below the `qspi_div` minimum; setting ports compared on every clock of
+reset), `tb_rev1_stream_ctrl` 509 (the ring passing a queued range; a mode
+change during the session tail). For each, a deliberately broken copy of the
+design now fails on the new check. `uart_rx` has `ASYNC_REG` on its
+synchroniser. `briefs/README.md` says which document wins where a brief is
+behind the code.

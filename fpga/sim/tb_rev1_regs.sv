@@ -315,7 +315,7 @@ module tb_rev1_regs;
           4                             // g_count
         + 27                            // g_reset
         + 64                            // w_reset
-        + 7 + 4 + 1                     // g_addr, g_pt, g_err
+        + 9 + 4 + 1                     // g_addr, g_pt, g_err
         + 64 * 4 * 5                    // the four writes per address
         + 64 * 4                        // w_read
         + 2 * WALK_N_STB                // w_one
@@ -323,13 +323,13 @@ module tb_rev1_regs;
         + WALK_N_RO                     // ro_live
         + 13 + 6                        // o_regs, o_err
         + WALK_N_RW + 4                 // r_all
-        + 2 * WALK_N_RW                 // r_wr
+        + 3 * WALK_N_RW                 // r_wr
         + 4;                            // monitors
 
     integer        i, j, n, b;
     reg [31:0]     d;
     reg [2047:0]   want_stb;
-    integer        bus_before, lines_before, ack_seen;
+    integer        bus_before, lines_before, ack_seen, pv_bad;
     reg            all_changed;
 
     initial begin
@@ -391,6 +391,9 @@ module tb_rev1_regs;
         ext_line("R 69", "69=00493e00", "g_addr R 69");
         ext_write(8'h54, 32'h0000_0000, "g_addr W 54 0");
         ext_line("R 54", "54=00000201", "g_addr minimums");
+        // one below the qspi_div minimum; 54 ends as it was
+        ext_write(8'h54, 32'h0000_0101, "g_addr W 54 101");
+        ext_line("R 54", "54=00000201", "g_addr qspi_div 1");
         ext_write(8'h48, 32'h0000_0071, "g_addr W 48");
         chk(u_dut.psram_fast === 1'b1 && u_dut.psram_rd_phase === 4'd7, "g_addr ports");
 
@@ -517,6 +520,7 @@ module tb_rev1_regs;
             if (walk_kind(i[5:0]) == 2'd1) begin
                 seen_clks    = 0;
                 ack_seen     = 0;
+                pv_bad       = 0;
                 lines_before = n_lines;
                 exp_bus      = exp_bus + 1;
                 fork
@@ -527,6 +531,8 @@ module tb_rev1_regs;
                         repeat (4) begin
                             @(negedge clk);
                             if (ext_ack !== 1'b0) ack_seen = ack_seen + 1;
+                            // from the first clock of reset on
+                            if ((pv & pmask) !== ex) pv_bad = pv_bad + 1;
                         end
                         rst_n = 1'b1;
                     end
@@ -534,6 +540,7 @@ module tb_rev1_regs;
                 #(BIT_NS * 40);
                 chk((pv & pmask) === ex && seen_clks == 0, "r_wr nothing stored, no strobe");
                 chk(ack_seen == 0 && n_lines == lines_before, "r_wr no answer");
+                chk(pv_bad == 0, "r_wr reset value on every clock");
             end
         end
 

@@ -20,7 +20,7 @@
 module tb_rev1_stream_ctrl;
 
     parameter integer SEED = 1;
-    localparam integer EXPECTED_CHECKS = 500;
+    localparam integer EXPECTED_CHECKS = 509;
 
     localparam integer NMAP = 32768;            // records the maps can tell apart
 
@@ -1041,6 +1041,18 @@ module tb_rev1_stream_ctrl;
             idle(80);
             chk(!q_pending && bf_pending && bf_from === O, "b_age: queue emptied");
             cnts(1856 + 64 + 64, 3, 0, 4, 0, 0, 0, "b_age: queue lost");
+            // a queued range that the ring passes and goes beyond, the range
+            // further up untouched: only the queued bytes are lost
+            O = W;                              // the rest of the last range
+            idle(80);
+            live(4);
+            drops(2);
+            rng(O, O + 64);
+            chk(q_pending && bf_pending && q_from === O, "b_age: queued below the range");
+            O = O + 128;
+            idle(80);
+            chk(!q_pending && bf_pending && bf_from === W - 128, "b_age: passed beyond the queue");
+            cnts(1856 + 64 + 64 + 64 + 64, 4, 0, 5, 0, 0, 0, "b_age: only the queued length lost");
         end
     endtask
 
@@ -1711,6 +1723,28 @@ module tb_rev1_stream_ctrl;
         end
     endtask
 
+    // A change of mode while the tail is held up ends it at once.
+    task c_tail3;
+        integer e;
+        begin
+            restart(32'h0001_0000, 4096);
+            sd_mode = 1;
+            idle(20);
+            card.dr_mode = 1;
+            produce(5);
+            enable = 0;
+            idle(100);
+            chk(state[18:16] == 3 && n_xb == 0 && n_sx == 0, "c_tail3: in the tail");
+            sd_mode = 0;
+            e = cyc;
+            idle(20);
+            chk(n_xb == 1 && xb_cyc - e <= 2 && n_sx == 0, "c_tail3: a mode change ends the tail");
+            card.dr_mode = 0;
+            wait_coff;
+            chk(n_sx == 1 && sx_cyc == db_cyc + 1 && !sess_open && n_ss == 1, "c_tail3: closed");
+        end
+    endtask
+
     // ======================================================= TIME and STATUS
     task t_time;
         integer i, t0;
@@ -2103,7 +2137,7 @@ module tb_rev1_stream_ctrl;
         pass_no = 1;
 
         l_src;
-        c_off; c_rec; c_ign; c_tail; c_mode; c_spill; c_err; c_err2; c_dis; c_ready; c_tail2;
+        c_off; c_rec; c_ign; c_tail; c_mode; c_spill; c_err; c_err2; c_dis; c_ready; c_tail2; c_tail3;
         t_time; t_unix; s_period; s_words; x_clear;
 
         q0 = qrises; x0 = total_stops;
