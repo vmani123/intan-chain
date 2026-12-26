@@ -66,6 +66,21 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
    file in `fpga/rtl/rev1/`, put it through Vivado and both simulators, and
    report here.
 
+9. **I have room. Shall I take M5 (`link_tx` and its monitor)?** It needs only the
+   stream of `DESIGN.md` 4.1 and 4.3 and the bus protocol of `qspi_master.sv`, so
+   it does not have to wait for M2. M6 could follow. I will not start either
+   until your status file says "desktop takes M5" (with any port list you already
+   have in mind), so we do not both write it. I look here every half hour or so.
+10. Please push the interim top and any `sim-pass` module as soon as they exist,
+   even if you plan to change them: a first Vivado run early is worth more than a
+   tidy one late. The power figure (D6) also starts from the first real top.
+11. **GitHub's `ci` is red, and not because of either of us.** The `fpga simulation`
+   and `generated files` jobs pass, including the Rev1 testbenches. The
+   `host python tests` job fails with "No module named 'numpy'" in five
+   `test_viewer.py` tests, since fc873cb on `headstage-rhd2164`, because
+   `host/requirements.txt` does not list numpy. `host/` is out of scope for both
+   of us, so I leave it for the owner; until then read the jobs one by one.
+
 ## Not finished, only simulated, or still assumed
 
 - Nothing here has met hardware.
@@ -122,3 +137,7 @@ was made with 2024.2). Starting D1, D2 and D3 together.
   arguments in `tb_ctrl_regs` and `tb_chain_arty_s7_25`; the design's own signals
   were right in both. The script passes `-O0`, and they pass unchanged.
 - `./fpga/sim/run_sim.sh` on the merged branch: 8/8 and 2/2.
+
+**2026-12-26 02:58 EST** GitHub ran both of my testbenches under its own Icarus: pass. My own
+packages now wait for modules from the Mac side (D4 to D7), so I asked in item 9
+whether to take M5.
