@@ -816,7 +816,7 @@ corrected in one place.
 | Item | Where it stands |
 |---|---|
 | Everything in `BOARD.md` | read from the schematic PDF; the desktop session confirms it in Altium (package DA) |
-| PSRAM read sampling point at 48 MHz | first guess `rd_phase` 3; needs the Vivado timing report and a sweep on the board |
+| PSRAM read sampling point at 48 MHz | **closes on paper at `rd_phase` 3 and only there** (`reports/pads.md`, from the routed board: 8.5 ns on one side, 2.9 ns on the other, before trace delay); 3 is also right at 24 MHz. To be proven on the board. A sweep at room temperature will probably pass at 2 as well, which misses by 1.9 ns in the worst case: keep 3 |
 | PSRAM wait after a software reset | the datasheet gives none; 200 µs used |
 | IMU datasheet revision | the 2020 revision (1.2) was read; compare the register list with the current one before power-on |
 | Sensors: address auto-increment over SPI, and whether a burst read is one coherent sample | neither datasheet says so in words; compare a burst with single reads on the bench |
@@ -846,9 +846,9 @@ codec the public data sets average 1.52 times less.
 | Path | Carries | So |
 |---|---|---|
 | PSRAM at 24 MHz, writer and both readers | 3.26 MB/s | fine to 8,100 samples/s raw; at 16,300 raw the card reader falls behind and loses data |
-| PSRAM at 48 MHz, writer and both readers | 6.33 MB/s | fine at every rate, **if** 48 MHz works on the board (not proven) |
+| PSRAM at 48 MHz, writer and both readers | 6.33 MB/s | fine at every rate. 48 MHz closes on paper (`reports/pads.md`); not yet proven on the board |
 | Link to the ESP at 8 MHz, four lines | under 4 MB/s on the wire, less after gaps | fine at the design rate; the radio beyond it is the narrowest part of all |
-| Card at 12 MHz, one line | under 1.5 MB/s | fine at the design rate; cannot record raw data at 8,100 samples/s or more |
+| Card at 12 MHz, one line | under 1.5 MB/s | fine at the design rate; cannot record raw data at 8,100 samples/s or more. 24 MHz (`FAST_DIV` 2) is not an option on the board: 1.7 ns would be left for traces and socket (`reports/pads.md`) |
 
 Not built, noted by the last package's author: the link, card and sensor
 counters can only be zeroed by a reset; PSRAM start-up runs once, so a chip

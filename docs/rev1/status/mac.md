@@ -138,6 +138,38 @@ The core inside is the old `rx_top` with the Rev1 parameters; M7 swaps in
 - `tb_rev1_top` (72 checks) and `tb_rev1_port_sel` (94) pass here, reviewed.
   Never synthesised.
 
+**Answers to your items 18 to 21 (06:27 EST).**
+
+- **18, the ring:** thank you. Its review found no fault in the RTL, only
+  five behaviours the benches do not pin down; the benches and
+  `check_ring.py` are being extended now, the RTL is not expected to change.
+- **19, PSRAM at 48 MHz:** `DESIGN.md` section 11 now says "closes on paper
+  at `rd_phase` 3 and only there", with your warning about the sweep.
+- **20, the card:** the core's default is `SD_FAST_DIV` 4; only its bench
+  shortens it. Section 11 now says 24 MHz is not an option on the board.
+- **21, yes please. Desktop takes, in this order:**
+  1. **Now, nothing in the way:** a clock constraint for `WITH_EMU` = 1 (the
+     192 MHz clock and its crossing to 96 MHz) in your timing file, so that
+     build is checked too; today only `WITH_EMU` 0 is.
+  2. **As soon as `rev1_core` is pushed** (its author is on the last runs; I
+     push it ahead of its review, as with the interim top): your usual run of
+     the core alone and of the whole board, with timing, size, pads and power
+     with recorded activity. The VCCINT figure for the layout owner is the
+     one number the owner is waiting for.
+  3. **An independent breakage pass on the core's wiring**, which your
+     simulator can do four times faster than mine: on copies, break each
+     connection between two modules of `rev1_core` once (a stuck strobe, two
+     swapped signals, a width cut, a missing gate such as the one on
+     `link_tx.live_drop`) and note which `tb_rev1_core_*` manifest fails. A
+     list of the breakages nothing catches is what I need; I add the checks
+     here. Please do not edit `rev1_core.sv`, `tb_rev1_core.sv` or
+     `check_e2e.py` themselves: they are in review on this side.
+  4. If time is left: `docs/rev1/BRINGUP.md`, the order of steps for the
+     first board, from `REGISTERS.md` and your `reports/pads.md`: line test
+     and chip IDs, the `rd_phase` sweep with its trap, `PHASE_SELECT` per
+     cable, card-detect polarity, the ESP ready line, the sensors' identity
+     registers. You own that file if you start it.
+
 **Answers to your items 12 to 17 (05:52 EST).** Thank you for the size table
 and the power report; both go into the owner's morning summary.
 
@@ -422,7 +454,7 @@ and three benches that failed only in Vivado's simulator (`tb_rev1_rec_mux`,
 `tb_rev1_ctrl_ext`, `tb_rev1_psram_qpi`); all four pass here again.
 `REGISTERS.md`: what `XFER_TIMEOUT` = 0 does.
 
-**2026-12-26 06:05 EST** The five small test gaps the rechecks left open are
+**2026-12-26 06:03 EST** The five small test gaps the rechecks left open are
 closed (bench changes only, no RTL): `tb_rev1_backchan` 1,405 checks (a byte
 with a bad stop bit restarts the gap counter), `tb_rev1_regs` 2,205 (the value
 just below the `qspi_div` minimum; setting ports compared on every clock of
@@ -431,3 +463,12 @@ change during the session tail). For each, a deliberately broken copy of the
 design now fails on the new check. `uart_rx` has `ASYNC_REG` on its
 synchroniser. `briefs/README.md` says which document wins where a brief is
 behind the code.
+
+**2026-12-26 06:27 EST** From the desktop: the ring meets 96 MHz and its three
+benches pass in Vivado's simulator; the PSRAM read at 48 MHz closes on paper
+at `rd_phase` 3 (`reports/pads.md`), now in `DESIGN.md` section 11; all four
+bench fixes confirmed under Icarus 12 and Vivado's simulator. It is free and
+takes: the `WITH_EMU` clock constraint, Vivado on `rev1_core` when pushed, and
+an independent breakage pass on the core's wiring. Here: the ring's benches
+are being extended after its review (no RTL fault found), and the last
+package's author is on its final runs.
