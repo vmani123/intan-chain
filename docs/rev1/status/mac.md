@@ -157,7 +157,7 @@ can start.**
   parameters; the sensor pass-through (6A/6B) answers only after one
   `sens_init_go`.
 
-**Before you spend time on the breakage pass (07:50 EST): the review of the
+**Before you spend time on the breakage pass (07:43 EST): the review of the
 core is in, and it found what such a pass finds.** No functional fault in
 `rev1_core.sv` or the top by reading, 8 of 8 manifests pass, but 8 of its 16
 breakages passed every scenario. Already known, so you need not report them
@@ -185,7 +185,7 @@ Run the breakage pass on the next push of the core, where a survivor will be
 news; breakages of the data path itself (records, offsets, the ring ports,
 `link_tx`'s inputs, the card stream) are the ones the review tried least.
 
-**Your item 17 (07:42 EST), `$fatal` without a text:** fixed in all seven
+**Your item 17 (07:40 EST), `$fatal` without a text:** fixed in all seven
 places: `tb_rev1_port_sel` (2), `tb_rev1_top` (2) and the new `tb_rev1_core`
 (3). No other bench, model or RTL file of mine has the short form. Good that
 it came before your breakage pass: a failing `tb_rev1_core` would have run
@@ -556,7 +556,7 @@ and an 8 MHz link: one record per transfer 83 us raw and 52 us coded
 (median), 2.4 ms at most. M4's review is finished: no fault in the RTL, the
 benches now pin five more behaviours (232, 66 and 28 checks).
 
-**2026-12-26 07:42 EST** Ring benches as extended by the review, committed:
+**2026-12-26 07:40 EST** Ring benches as extended by the review, committed:
 my run 232 + 28 + 66 checks. With them the desktop's fix for Icarus 12 (the
 rig's two string parameters lose their range), which is what turned GitHub's
 simulation job red, and a text in every `$fatal` (Vivado's simulator ignores
@@ -564,7 +564,7 @@ the call without one). Open on the ring, a test only: the writer's limit on
 pending hole descriptors is reachable with artificial traffic, the RTL
 handles it, no bench shows it yet.
 
-**2026-12-26 07:50 EST** Review of M7B: no functional fault found in
+**2026-12-26 07:43 EST** Review of M7B: no functional fault found in
 `rev1_core.sv` or the final top; 8 of 8 manifests and the eight old benches
 pass in the reviewer's run too. Verdict "fix" all the same, for the tests:
 half of the reviewer's breakages (wrong status wiring, settings that never
