@@ -376,6 +376,13 @@ clock by clock and every number below with its page.
   it jumps forward to the next block's indexed record and adds the bytes
   skipped to `lost_bytes`. It never reads at or past `wr_done_off`.
 - `ring_arb`: fixed priority writer > reader A > reader B, one burst at a time.
+- `ring_top.stopped` (the only time the choice of chips may change) is
+  driven by `rev1_core`: sampling not running, streaming off, and both
+  sensors off.
+- **What the ring can carry** (measured in `tb_rev1_ring_rate`, 284-byte
+  records): the writer alone 10.3 MB/s at 24 MHz and 20.2 MB/s at 48 MHz;
+  the writer with both readers keeping up 3.26 MB/s at 24 MHz and 6.33 MB/s
+  at 48 MHz. See "Which rates fit" in section 11.
 
 ### 5.4 `link_tx`
 
@@ -399,6 +406,10 @@ clock by clock and every number below with its page.
   `MAX_XFER`, for firmware that wants one length.
 - `link_en` input: when low (ESP says wireless is down) nothing is sent; live
   records then drop and are backfilled later.
+- While `enable` is low `link_tx` refuses every live record and reports each
+  as a drop. `rev1_core` therefore passes the drop report to `stream_ctrl`
+  only while streaming is enabled; otherwise the first enable would backfill
+  everything still in the ring.
 - **A backfill record already taken from the ring reader is never thrown
   away.** There is no drop report for backfill, so when `link_en` or `enable`
   falls with a backfill record inside `link_tx`, it is kept and sent when the
@@ -644,6 +655,12 @@ reach outside the module:
   `buf_io[3:2]`), so a missing PSRAM chip reads as all ones.
 - `sd_cd_n` is taken as low = card present; a register bit inverts it,
   because the schematic does not show which way the socket's switch works.
+- The card's command and chip-select pins stay released until the card is
+  enabled by its register; `sd_dat[2:1]` are never driven, `sd_dat[0]` is an
+  input.
+- Asynchronous inputs are synchronised in the module that uses them. One
+  exception: `esp_ready` has two synchronisers, one inside `link_tx` and one
+  in `rev1_core` for `stream_ctrl`. No decision uses both copies.
 - LEDs, as labelled on the schematic. `led[0]` "Receiver Running": lit while
   sampling runs, blinking at 4 Hz if the headstage link check is failing
   (steady in pattern mode, where no link check runs).
@@ -679,8 +696,15 @@ error. `ext_ack` = 0 gives the same `err` answer as an unknown address:
 `rev1_regs` answers 0 for addresses it does not have and for writes to
 read-only addresses.
 
+Some version-2 registers keep their address but mean something slightly
+different on Rev1, because the blocks they counted are gone (`briefs/M7B.md`
+has the exact list): `FRAMES` is the EMG sequence counter, `DGRAMS` the
+transfers finished, `FIFO_HIGH` reads 0, `OVERRUNS` is missed sample starts
+plus `emg_overruns`, `STALLS` counts clocks with data waiting and the ESP not
+ready, `CAPS` shows the live link divider, and `MODE` bit 1 has no effect.
+
 The Rev1 map is owned by the Mac session and lives in `rev1_regs.sv` and
-`docs/rev1/REGISTERS.md` once written. Modules take settings and give status
+`docs/rev1/REGISTERS.md`. Modules take settings and give status
 as plain ports; they do not decode addresses.
 
 ---
@@ -809,6 +833,26 @@ corrected in one place.
 | One backfill range | a small RANGE for old data followed by one live drop makes the range run from the old data to now, most of it already delivered; on a slow link the reader can then be overtaken. A second range for live drops would fix it. Not built |
 | Card spill with firmware that sends no ACK | "oldest data not yet acknowledged" is then the oldest data in the ring, so each spill session starts with up to 32 MB that was mostly delivered |
 | Reset during a sensor transfer | `sens_sclk` goes high and `sens_mosi` low together, which can break the data-line rule of section 5.6 once. Not expected to matter; watch for it on the bench |
+
+**Which rates fit.** One 128-channel RAW16 record is 284 bytes; with the
+codec the public data sets average 1.52 times less.
+
+| Sampling | Raw | With the codec (about) |
+|---|---|---|
+| 2,000 samples/s (the design rate) | 0.57 MB/s | 0.37 MB/s |
+| 8,100 samples/s (`SPI_DIV` 3, the reset value) | 2.3 MB/s | 1.5 MB/s |
+| 16,300 samples/s (`SPI_DIV` 1) | 4.64 MB/s | 3.1 MB/s |
+
+| Path | Carries | So |
+|---|---|---|
+| PSRAM at 24 MHz, writer and both readers | 3.26 MB/s | fine to 8,100 samples/s raw; at 16,300 raw the card reader falls behind and loses data |
+| PSRAM at 48 MHz, writer and both readers | 6.33 MB/s | fine at every rate, **if** 48 MHz works on the board (not proven) |
+| Link to the ESP at 8 MHz, four lines | under 4 MB/s on the wire, less after gaps | fine at the design rate; the radio beyond it is the narrowest part of all |
+| Card at 12 MHz, one line | under 1.5 MB/s | fine at the design rate; cannot record raw data at 8,100 samples/s or more |
+
+Not built, noted by the last package's author: the link, card and sensor
+counters can only be zeroed by a reset; PSRAM start-up runs once, so a chip
+that failed its identity check is not retried until the reset button.
 
 A simulation model written from the same assumption as the design proves the
 logic, not the assumption. Say so wherever it applies.
