@@ -14,10 +14,59 @@ xc7s50csga324-2: one module on its own, placed and routed, clock 96 MHz
 
 ## Rev1 modules
 
+One block RAM here is 36 Kb; 0.5 is one RAMB18. Added up
+(`emg_stage` and `rec_mux` as the joined row, `fast_codec` and `crc32_byte` being
+inside others) this is 6,483 LUTs (20 %), 7,037 flip-flops (11 %) and 7.5 block
+RAMs (10 %). The PSRAM ring is not in yet.
+
 | Module | Commit | LUT | FF | BRAM | Slack ns | Inside ns | Result |
 |---|---|---|---|---|---|---|---|
-| `sd_spi_writer` | with this report | 591 (1.8 %) | 573 | 0 | 0.743 | 5.015 | pass |
-| `sens_reader` (with `sens_spi`) | with this report | 592 (1.8 %) | 605 | 0 | 0.920 | 5.480 | pass |
+| `sd_spi_writer` | fd65515 | 591 (1.8 %) | 573 | 0 | 0.743 | 5.015 | pass |
+| `sens_reader` (with `sens_spi`) | fd65515 | 592 (1.8 %) | 605 | 0 | 0.920 | 5.480 | pass |
+| `link_tx` (with `link_fifo`, `link_asm`, `link_shift`) | 03132c4 | 443 (1.4 %) | 594 | 3.5 | 0.712 | 3.400 | pass |
+| `rec_mux` | 5ce2161 | 363 (1.1 %) | 400 | 0 | 0.619 | 3.655 | pass |
+| `emg_stage` with `fast_codec` | 58b46cf | 932 (2.9 %) | 757 | 3.0 | **-0.461** | 2.376 | `s_data` late when alone; **passes joined to `rec_mux`**, next row |
+| `emg_stage` + `rec_mux` joined | 58b46cf | 1,278 (3.9 %) | 1,156 | 3.0 | 1.058 | 2.218 | pass |
+| `fast_codec` alone | 58b46cf | 853 (2.6 %) | 560 | 2.5 | 0.863 | 2.878 | pass |
+| `psram_qpi` | 5ce2161 | 202 (0.6 %) | 234 | 0 | 2.454 | 5.306 | pass |
+| `backchan_rx` | abc0f1f | 140 (0.4 %) | 525 | 1.0 | 2.217 | 2.789 | pass |
+| `rev1_regs` | abc0f1f | 655 (2.0 %) | 399 | 0 | 1.816 | 7.135 | pass |
+| `stream_ctrl` | d8284ee | 1,503 (4.6 %) | 2,014, 1 DSP | 0 | **-0.597** | 2.416 | only the reset input is late, see below |
+| `crc32_byte` | 5ce2161 | 39 (0.1 %) | 0 | 0 | | | logic only, no clock |
+| `spi_master`, `CS_HOLD` 2 | 58b46cf | 418 (1.3 %) | 520 | 0 | 0.913 | 5.355 | pass |
+| `ctrl_regs`, `EXT_EN` 1, `SPI_DIV_MIN` 1, `SPI_DIV_RESET` 3 | 58b46cf | 661 (2.0 %) | 417 | 0 | 2.372 | 3.972 | pass |
+
+What the reviewers asked to have looked at:
+
+- `emg_stage.mem` does become one RAMB18.
+- `fast_codec` takes 2 RAMB36 and 1 RAMB18.
+- `emg_stage` alone misses the port budget: `s_data` comes out of a block RAM and
+  a multiplexer 0.46 ns too late, and `s_ready` runs through logic straight to
+  `seq_clr`. The budget (half a clock for whatever is outside) is my own rule and
+  a harsh one. With `rec_mux` really connected the same paths have 1.1 ns or more
+  to spare, so **nothing needs changing**. It is the place to look first if the
+  core later comes out slow.
+- `rec_mux`: the worst path is `s_req` to the enable of the sequence counters,
+  not the CRC register.
+- `rev1_regs`: `ext_addr` to `ext_rdata` and `oldest_off` to `ext_rdata` are both
+  comfortable; no input path is worse than the 1.8 ns in the table.
+- `stream_ctrl`: `st_due` is not among the worst paths; everything inside has
+  2.4 ns or more (the worst is the length arithmetic, `job` to `d_len`). The one
+  late path is the **reset input**, which has to reach 2,014 flip-flops in half a
+  clock. With a reset flop of its own in `rev1_core` it gets the whole clock.
+  Several `state` bits are plain wires from an input to an output; the script
+  now lists such paths separately (`thru=`), because half a clock on each side
+  leaves them nothing.
+
+## The whole board
+
+`fpga/vivado/build_rev1.tcl` on `hdemg_rev1_top` (`WITH_EMU` 0). The core inside
+is still the old `rx_top`, not `rev1_core`.
+
+| Commit | LUT | FF | BRAM | Setup ns | Hold ns | Pad flops | Result |
+|---|---|---|---|---|---|---|---|
+| 955e636, first interim top | 2,595 | 4,143 | 2 | 1.356 | | | pass, bitstream written |
+| 58b46cf, reviewed interim top | 2,595 (8.0 %) | 4,194 | 2 | 1.645 | 0.036 | 47 of 47 in their pads | pass, bitstream written |
 
 ## Existing receiver, for comparison
 
@@ -29,6 +78,7 @@ At 388e840, default parameters.
 | `frame_builder` | 101 | 148 | 0 | 2.339 | 6.041 | pass |
 | `qspi_master` | 135 | 180 | 0 | 2.542 | 5.913 | pass |
 | `rx_top` (all of it) | 2,564 (7.9 %) | 4,061 | 2 | 0.420 | 2.386 | pass |
+| `rx_top` at 58b46cf | 2,535 (7.8 %) | 4,061 | 2 | 0.304 | 2.219 | pass |
 
 `rx_top` has the least room inside (2.4 ns). Anything added to its longest path
 should be checked again.
