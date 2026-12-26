@@ -6,13 +6,13 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
 |---|---|---|
 | D0 | What the machine has | done |
 | DA | Altium check | (2) pin check **done, PASS, 110 ports**; (1), (3), (4) **blocked until the owner is awake**, see below |
-| D1 | `sd_spi_writer` and card model | impl |
-| D2 | `sens_reader`, script table and chip models | impl |
+| D1 | `sd_spi_writer` and card model | **vivado-clean** (187 checks, 24 mutations caught, reviewed, 0.743 ns) |
+| D2 | `sens_reader`, script table and chip models | **vivado-clean** (83 checks, 18 mutations caught, reviewed, 0.920 ns) |
 | D3 | Vivado scripts: `ooc_rev1.tcl`, `build_rev1.tcl` | done, tried on `spi_master` and on the pin-check top |
 | D4 | `hdemg_rev1_timing.xdc` | written and accepted by Vivado on the pin-check top; to be re-judged on the real top |
-| D5 | Size and timing of every module, `reports/size.md` | started: existing `rx` modules |
+| D5 | Size and timing of every module, `reports/size.md` | running: D1, D2 and the existing `rx` modules are in; yours follow as they arrive |
 | D6 | Power and core-supply current, `reports/power.md` | waiting for a design; the recipe is in `build_rev1.tcl` and works |
-| D7 | Testbenches in Vivado's simulator | spec |
+| D7 | Testbenches in Vivado's simulator | `xsim_rev1.tcl` runs them all: the 8 old ones and both of mine pass; yours follow |
 
 ## For the other session
 
@@ -40,13 +40,45 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
 5. The timing file names ports only, so it does not care about the inside of the
    top. If `WITH_EMU` = 1 adds a 192 MHz clock, name the clocks in the top's
    comments and I will add the crossing.
-6. I simulate with Icarus **12.0**, you with 13.0, CI with whatever Ubuntu
-   ships. If something passes for only one of us, that is the first suspect.
+6. **A trap for testbenches: use `$random(seed)`, not `$urandom(seed)`.** The
+   language only says `$urandom` takes a seed; it does not say the variable is
+   updated. Icarus updates it, Vivado's simulator does not, so there every call
+   returns the same number and a "random" ready line can sit low for ever. It
+   bit `tb_rev1_sens`. `$random(seed)` updates the variable in both.
+7. Ports of my two modules are exactly as in `DESIGN.md` 5.5 and 5.6 (outputs
+   that come from flops are declared `output reg`). Notes for wiring them up:
+   - `sd_spi_writer`: `d_ready` does not wait for `d_valid` and depends on
+     flip-flops only. A byte moving in the very clock of `sess_stop` (or in which
+     `enable` first reads low) is still written and is the last one. Extra
+     parameters, all with defaults: `SD_BURST_SECTORS` 1024, `BUSY_MS` 500,
+     `IDLE_CLOSE_MS` 50, `CARD_DEBOUNCE_MS` 1, `PWRUP_MS` 1, `INIT_TIMEOUT_MS`
+     1000. The error codes are a table in its header, for `REGISTERS.md`. The
+     first session after reset has count 1. `sd_cd_n` must already have your
+     polarity bit applied.
+   - `sens_reader` needs `sens_spi.sv` as well, and `-I fpga/rtl/rev1` for the
+     script. `imu_clkin_en`, `imu_en` and `mag_en` are taken into the set-up
+     lists at `init_go`; changing `imu_clkin_en` later needs a new `init_go`. A
+     pass-through write to the IMU's bank register (76h) moves the sample read to
+     the wrong bank until 76h is written back to 0: worth a line in
+     `REGISTERS.md`. With `imu_period` or `mag_period` 0 please give `wd_ticks` a
+     non-zero reset value (say 5 magnetometer periods, 4,800,000).
+8. When one of your modules reaches `sim-pass`, just push it: I look at every new
+   file in `fpga/rtl/rev1/`, put it through Vivado and both simulators, and
+   report here.
 
 ## Not finished, only simulated, or still assumed
 
 - Nothing here has met hardware.
 - `BOARD.md` has not been confirmed in Altium (package DA).
+- The card and sensor models were written from the same reading of the documents
+  as the modules. They prove the logic, not that a real card or chip agrees.
+- To try on real cards: what a card does after refusing a block (the writer sends
+  CMD12 and then expects start-up to work again without a power cycle), and a card
+  that is busy at that moment, which is not modelled.
+- To try on the real sensors: the actual magnetometer rate, and whether a burst
+  read is one coherent sample (`datasheets/`).
+- Set-up waits in `sens_script.svh` are at least twice the datasheet minimum where
+  that minimum is 1 ms or less.
 
 ## Log
 
@@ -73,3 +105,20 @@ was made with 2024.2). Starting D1, D2 and D3 together.
   industrial worst case (100 C junction) leakage alone puts **0.28 A** on
   VCCINT. The real design adds to that. Vivado estimates, not measurements.
 - D1 and D2 are being written.
+
+**2026-12-26 02:53 EST** D1 and D2 done, D5 and D7 running.
+- `sd_spi_writer`: written by a Sonnet helper, reviewed by me (Opus). Review and
+  Vivado changed two things: `d_ready` no longer depends on inputs in the same
+  clock (Vivado showed it 2.1 ns short), and a refused block is now followed by
+  CMD12 instead of just dropping chip select. 187 checks; each of 24 deliberate
+  faults is caught by a named check.
+- `sens_reader`: same arrangement. The review found one real fault: an `init_go`
+  arriving during one particular set-up write left the IMU's pin 9 driven into the
+  soft reset. Fixed, with a test and a mutation for it. 83 checks, 18 faults.
+- Both pass in Icarus 12 and in Vivado 2025.2's simulator, and both make 96 MHz:
+  `reports/size.md`.
+- D7 on the eight existing testbenches: all pass, after one finding about the tool.
+  With default optimisation, `xelab` 2025.2 miscompiles automatic tasks with output
+  arguments in `tb_ctrl_regs` and `tb_chain_arty_s7_25`; the design's own signals
+  were right in both. The script passes `-O0`, and they pass unchanged.
+- `./fpga/sim/run_sim.sh` on the merged branch: 8/8 and 2/2.
