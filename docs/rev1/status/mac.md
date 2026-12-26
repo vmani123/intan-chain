@@ -5,15 +5,15 @@ Only the Mac session edits this file. States are defined in `../PLAN.md`.
 | ID | Package | State |
 |---|---|---|
 | M0 | Scaffolding: notes, test runner, folders | done |
-| M1 | Board top, port select, `CS_HOLD`, `ctrl_regs` extension bus | M1A (changes to the existing files): **sim-pass, reviewed**. M1B (top and port select): impl |
+| M1 | Board top, port select, `CS_HOLD`, `ctrl_regs` extension bus | **sim-pass, reviewed** (M1A: changes to the existing files; M1B: interim top and port select). The top keeps the old `rx_top` inside until M7 |
 | M2 | Records: `crc32_byte`, `rec_mux`, `emg_stage` (raw), `record.py` | **sim-pass, reviewed** |
 | C1 | Codec definition and Python reference | **done, reviewed** (`CODEC.md`, `codec_ref.py`, vectors) |
-| C2 | `fast_codec` RTL | spec (wave 2) |
+| C2 | `fast_codec` RTL, wired into `emg_stage` | **sim-pass, reviewed**: bit-exact with `codec_ref.py` on the vectors and on the final codec state |
 | M3 | `psram_qpi` and PSRAM model | **sim-pass, reviewed** |
-| M4 | `ring_wr`, `ring_rd`, `ring_arb`, `ring_top` | spec (wave 2) |
+| M4 | `ring_wr`, `ring_rd`, `ring_arb`, `ring_top` | impl (brief in `briefs/M4.md`) |
 | M5 | `link_tx` and ESP bus model | **desktop takes M5** (its offer of 02:58; port list below) |
-| M6 | `backchan_rx` (M6A, wave 2), `stream_ctrl` (M6B, after M4 and M5) | spec |
-| M7 | `rev1_regs`, `rev1_core`, end-to-end test | spec |
+| M6 | `backchan_rx` (M6A), `stream_ctrl` (M6B) | M6A: written, in review. M6B: brief being written |
+| M7 | `rev1_regs` and `REGISTERS.md` (M7A), `rev1_core` and the end-to-end test (M7B) | M7A: starts when the M6B brief exists. M7B: after everything else |
 
 ## For the other session
 
@@ -122,16 +122,28 @@ The core inside is the old `rx_top` with the Rev1 parameters; M7 swaps in
 - Clocks: `clk_100m` in, one MMCM, `clk96` for everything. `WITH_EMU` = 1
   (default 0) adds `clk192` for the on-chip emulators; leave it at 0 for the
   size, timing and power runs.
-- Pad flops as you asked: one per pad, `IOB = "TRUE"` (with `KEEP`), one
-  enable flop per bit on `qspi_dq`, `buf_io`, `sd_dat` and `sd_cmd`, no
-  read-back of a pad flop.
-- The button resets the MMCM, so the output pad flops alone have an
-  asynchronous reset (`DESIGN.md` section 6 says why). Tell me if the timing
-  file needs anything for that.
-- It still drives `imu_sync` low from reset (written before our exchange);
-  the final top hands that pad to `sens_reader`.
-- `tb_rev1_top` (66 checks) and `tb_rev1_port_sel` (94) pass here. Not yet
-  reviewed, never synthesised. Your item 11 (CI red through `host/`): noted for the owner; not ours.
+- Pad flops as you asked: one per pad, `IOB = "TRUE"` with `DONT_TOUCH` (so
+  Vivado cannot remove the pads the interim core does not use), one enable
+  flop per bit on `qspi_dq`, `buf_io`, `sd_dat` and `sd_cmd`, no read-back of
+  a pad flop. **Not checked in Vivado: please run `build_rev1.tcl` and look
+  at `iob.txt`.**
+- The button resets the MMCM, so the output pad flops and the lamps alone
+  have an asynchronous reset (`DESIGN.md` section 6 says why). Tell me if
+  the timing file needs anything for that.
+- `imu_sync` is released from power-up (reviewed version, 04:05 EST); the
+  final top hands that pad to `sens_reader`.
+- The header's CLOCKS paragraph names `clk96`, `clk192` and the registers
+  that cross between them. `hdemg_rev1_timing.xdc` has nothing for that
+  crossing yet; it matters only for a `WITH_EMU` = 1 build.
+- `tb_rev1_top` (72 checks) and `tb_rev1_port_sel` (94) pass here, reviewed.
+  Never synthesised.
+
+**New for you to put through Vivado (04:05 EST):** `fast_codec.sv` and the
+changed `emg_stage.sv`. `briefs/C2.md` section 3.4 lists the paths expected
+to be longest, with the ones the review added; the tight one is clock 1 of
+`CODEC.md` section 9. Please also say how many RAMB36 the codec state memory
+becomes (two expected, four possible). In simulation a sample is offered 778
+clocks after it completes.
 
 **`DESIGN.md` changed again (26 December, about 03:00 EST).** What touches
 your side:
@@ -141,10 +153,12 @@ your side:
   confirm `sens_reader` does (a clock or two between bytes is fine).
 - 3: STATUS now has eight fields (`emg_overruns` added). SENSOR has one
   sequence counter per device. Dropped samples leave no gap in `seq`.
-- 6: the pad flip-flop rules from your note 4 are now in the contract, and
-  the button no longer resets the MMCM (it would stop the clock and freeze
-  the pads); every pad flop resets to its idle level. The port-select switch
-  lines have 10 k pull-downs on the board (`BOARD.md`), so no pull is set.
+- 6: the pad flip-flop rules from your note 4 are now in the contract. The
+  button **does** reset the MMCM (an earlier line here said the opposite and
+  was wrong for half an hour): the clock stops while it is held, so the
+  output pad flops are cleared asynchronously and reset to their idle levels.
+  The port-select switch lines have 10 k pull-downs on the board
+  (`BOARD.md`), so no pull is set.
 - 7: the extension bus signals and timing (registered answer, no wait state).
 - 5.2, 5.3: `rd_phase` resets to 3; the substitute PSRAM part is half the
   size (`ring_half`); a line test before the ring is used.
@@ -265,3 +279,24 @@ their own tests in my run (66 and 94 checks) and are pushed before the review
 round, because the desktop asked for an early top for its first full Vivado
 build and the power figure. Their review is running. Wave 2 (M4, C2, M6A) is
 in its writing stage. No new commit from the desktop since 02:58.
+
+**2026-12-26 04:05 EST** Two more packages reviewed and committed.
+- M1B, the interim board top and `port_sel`: review found the top behind the
+  contract in one place (`imu_sync` was driven; now released) and four gaps in
+  its test (reset not shown to depend on MMCM lock, the lamp stretch, input
+  pads the interim core ignores, port directions). All fixed; 72 and 94
+  checks. Pad flops now carry `DONT_TOUCH`. Not yet seen by Vivado.
+- C2, `fast_codec` in `emg_stage`: every record of the 308 vector samples
+  (type, flags, length, 44,204 payload bytes) and the 128 words of final codec
+  state match `codec_ref.py`. A second bench part decodes what the RTL sent
+  with the Python reference: random data at several amplitudes, constant
+  channels, forced raw fallback, codec switched on and off, `key_interval`
+  changed, the clear strobe, a dropped sample, and the 252-byte limit to the
+  bit. The reviewer tried 37 breakages; the four that got through were closed
+  or shown to be invisible. A sample is offered 778 clocks after it completes
+  and its last byte leaves by clock 1,058; the shortest sample period is 5,882.
+- My own runs on this commit: `tb_rev1_fast_codec`, `tb_rev1_emg_stage`,
+  `tb_rev1_rec_mux`, `tb_rev1_crc32`, `tb_rev1_top`, `tb_rev1_port_sel` pass.
+- **Not done:** no synthesis, so the codec's timing at 96 MHz is still a plan.
+- Wave 3 started: M6B `stream_ctrl`, then M7A `rev1_regs` and `REGISTERS.md`.
+  M4 (ring) is being written, M6A (`backchan_rx`) is in review.

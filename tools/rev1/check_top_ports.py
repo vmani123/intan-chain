@@ -2,8 +2,10 @@
 """Compare a Rev1 board top's port list with the board pin map.
 
 Every bit of every port must appear once in the `port` column of
-hdemg_rev1_pinmap.csv, and nothing else may. Exit 0 on a match, 1 on any
-difference, 2 when a file cannot be read or parsed. Standard library only.
+hdemg_rev1_pinmap.csv, and nothing else may. The pin map has no directions, so
+those are compared with the pin-check top, apart from the few ports the real
+top narrows (--names-only skips this). Exit 0 on a match, 1 on any difference,
+2 when a file cannot be read or parsed. Standard library only.
 """
 
 import argparse
@@ -14,8 +16,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MIN_ROWS = 100
-INPUTS = ("esp_ready", "sdio_d", "conn_sel", "rst_btn")
-OUTPUTS = ("qspi_cs_n", "qspi_sclk")
+REFERENCE = "fpga/boards/hdemg_rev1_pincheck_top.sv"
+# Ports that are inout on the pin-check top and one-way on the real one.
+NARROWED = {"qspi_cs_n": "output", "esp_ready": "input", "sdio_d": "input"}
 
 ITEM = re.compile(
     r"^(?:(input|output|inout)\b)?\s*(?:(wire|logic|reg)\b)?\s*"
@@ -133,6 +136,10 @@ def main():
     try:
         ports = parse_ports(top.read_text(), module)
         pins = read_pinmap(ROOT / args.pinmap)
+        reference = []
+        if not args.names_only:
+            ref = ROOT / REFERENCE
+            reference = parse_ports(ref.read_text(), ref.stem)
     except (OSError, UnicodeError, csv.Error, ParseError) as e:
         print("check_top_ports: error: %s" % e)
         return 2
@@ -146,10 +153,10 @@ def main():
 
     if not args.names_only:
         direction = {name: d for name, d, _ in ports}
-        for wanted, names in (("input", INPUTS), ("output", OUTPUTS)):
-            for n in names:
-                if n in direction and direction[n] != wanted:
-                    bad.append("%s is %s, must be %s" % (n, direction[n], wanted))
+        for n, d, _ in reference:
+            wanted = NARROWED.get(n, d)
+            if n in direction and direction[n] != wanted:
+                bad.append("%s is %s, must be %s" % (n, direction[n], wanted))
 
     if bad:
         for line in bad:

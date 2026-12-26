@@ -1,6 +1,7 @@
 tb_rev1_emg_stage
 fpga/sim/tb_rev1_emg_stage.sv
 fpga/rtl/rev1/emg_stage.sv
+fpga/rtl/rev1/fast_codec.sv
 fpga/rtl/rev1/rec_mux.sv
 fpga/rtl/rev1/crc32_byte.sv
 fpga/rtl/gen/pattern_gen.sv

@@ -87,6 +87,8 @@ module tb_rev1_emg_stage;
         .clk(clk), .rst_n(rst_n), .clear(clear),
         .valid(valid), .ch(ch), .value(value), .sample_done(sample_done), .tick(tick),
         .flag_realistic(flag_realistic), .flag_codec(flag_codec),
+        .codec_en(1'b0), .key_interval(16'd256), .seq_clr(),
+        .emg_keyframes(), .emg_raw_fallbacks(),
         .s_req(e_req), .s_type(e_type), .s_flags(e_flags), .s_nch(e_nch),
         .s_tcap(e_tcap), .s_plen(e_plen), .s_gnt(s_gnt[0]), .s_valid(e_valid),
         .s_ready(s_ready[0]), .s_data(e_data), .emg_overruns(overruns));

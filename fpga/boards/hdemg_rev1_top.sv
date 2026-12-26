@@ -17,7 +17,17 @@
 //   Every headstage, ESP, PSRAM, card and sensor pad has one flip-flop in each
 //   direction, so timing at the pin does not depend on placement. A headstage
 //   signal takes one clock out and one clock back; PHASE_SELECT absorbs it.
-//   Each output flip-flop serves one pad only and is never read back.
+//   Each output flip-flop serves one pad only and is never read back. All of
+//   them carry DONT_TOUCH as well as IOB: the interim core leaves many pads
+//   unused, and without it synthesis or opt_design removes a flip-flop that has
+//   no load or holds a constant, and the build's pad check then fails.
+//
+// CLOCKS
+//   clk96  = u_mmcm CLKOUT0: everything.
+//   clk192 = u_mmcm CLKOUT1: the emulators, only with WITH_EMU = 1. Two
+//   crossings: emu_cs_n, emu_sclk, emu_mosi (clk96) into the emulators'
+//   synchronisers, and m0_r, m1_r (clk192) into the receiver's MISO sampling.
+//   A timing file for a WITH_EMU = 1 build must constrain both.
 //
 // THE ONE ASYNCHRONOUS RESET IN REV1
 //   The button resets the MMCM, so the clock STOPS while it is held. A register
@@ -185,7 +195,10 @@ module hdemg_rev1_top #(
     // Drive rule for the ESP data lines (DESIGN 5.4). Driven while the ESP is
     // ready or a transfer runs, and for 16 clocks after: the gap between WRDMA
     // and WR_DONE is 8 clocks, and a one-clock ready pulse must bridge the time
-    // until chip select falls. link_tx will supply this itself.
+    // until chip select falls. When ready rises with a transfer waiting, this
+    // gives the lines only 2 clocks before chip select, not the full bus-clock
+    // period of DESIGN 5.4; nothing samples them while chip select is high.
+    // link_tx will supply this itself, with the full period.
     reg       rdy_s;
     reg [4:0] hold;
     wire      need = rdy_s || !core_qspi_cs_n;
@@ -219,7 +232,9 @@ module hdemg_rev1_top #(
     assign core_imu_cs_n     = 1'b1;
     assign core_mag_cs_n     = 1'b1;
     assign core_imu_sync_out = 1'b0;
-    assign core_imu_sync_oe  = 1'b1;     // driven low
+    // Released: after power-up this is the IMU's INT2 output (DESIGN 5.6), and
+    // nothing here changes that.
+    assign core_imu_sync_oe  = 1'b0;
 
     // ==================================================================
     // END OF INTERIM CORE
@@ -238,18 +253,18 @@ module hdemg_rev1_top #(
     wire [3:0] buf_io_i, sd_dat_i;
     wire       sd_cmd_i;
 
-    (* IOB = "TRUE" *) reg [3:0] pad_afe_miso1 = 4'h0;
-    (* IOB = "TRUE" *) reg [3:0] pad_afe_miso2 = 4'h0;
-    (* IOB = "TRUE" *) reg       pad_esp_ready = 1'b0;
-    (* IOB = "TRUE" *) reg [3:1] pad_sdio_d    = 3'd0;
-    (* IOB = "TRUE" *) reg [3:0] pad_buf_dq_i  = 4'h0;
-    (* IOB = "TRUE" *) reg       pad_sd_cmd_i  = 1'b0;
-    (* IOB = "TRUE" *) reg [3:0] pad_sd_dat_i  = 4'h0;
-    (* IOB = "TRUE" *) reg       pad_imu_miso  = 1'b0;
-    (* IOB = "TRUE" *) reg       pad_mag_miso  = 1'b0;
-    (* IOB = "TRUE" *) reg       pad_imu_int1  = 1'b0;
-    (* IOB = "TRUE" *) reg       pad_mag_int   = 1'b0;
-    (* IOB = "TRUE" *) reg       pad_sd_cd_n   = 1'b0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_miso1 = 4'h0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_miso2 = 4'h0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_esp_ready = 1'b0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:1] pad_sdio_d    = 3'd0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_buf_dq_i  = 4'h0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_sd_cmd_i  = 1'b0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_sd_dat_i  = 4'h0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_imu_miso  = 1'b0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_mag_miso  = 1'b0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_imu_int1  = 1'b0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_mag_int   = 1'b0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_sd_cd_n   = 1'b0;
 
     always @(posedge clk96) begin
         pad_afe_miso1 <= afe_miso1_i;
@@ -302,29 +317,29 @@ module hdemg_rev1_top #(
     assign core_miso1 = loopback ? emu_miso1 : sel_miso1;
 
     // ---- output pad registers: initial value = reset value = idle ----
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg [3:0] pad_afe_cs_n   = 4'hF;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg [3:0] pad_afe_sclk   = 4'h0;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg [3:0] pad_afe_mosi   = 4'h0;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg       pad_qspi_cs_n  = 1'b1;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg       pad_qspi_sclk  = 1'b0;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg [3:0] pad_qspi_dq    = 4'h0;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg [3:0] pad_qspi_dq_t  = 4'hF;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg       pad_buf_clk    = 1'b0;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg [1:0] pad_buf_cs_n   = 2'b11;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg [3:0] pad_buf_dq     = 4'h0;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg [3:0] pad_buf_dq_t   = 4'hF;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg       pad_sd_clk     = 1'b0;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg       pad_sd_cmd     = 1'b0;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg       pad_sd_cmd_t   = 1'b1;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg [3:0] pad_sd_dat     = 4'h0;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg [3:0] pad_sd_dat_t   = 4'hF;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg       pad_sens_sclk  = 1'b1;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg       pad_sens_mosi  = 1'b0;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg       pad_imu_cs_n   = 1'b1;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg       pad_mag_cs_n   = 1'b1;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg       pad_imu_sync   = 1'b0;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg       pad_imu_sync_t = 1'b0;
-    (* IOB = "TRUE", KEEP = "TRUE" *) reg       pad_uart_tx    = 1'b1;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_cs_n   = 4'hF;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_sclk   = 4'h0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_mosi   = 4'h0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_qspi_cs_n  = 1'b1;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_qspi_sclk  = 1'b0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_qspi_dq    = 4'h0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_qspi_dq_t  = 4'hF;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_buf_clk    = 1'b0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [1:0] pad_buf_cs_n   = 2'b11;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_buf_dq     = 4'h0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_buf_dq_t   = 4'hF;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_sd_clk     = 1'b0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_sd_cmd     = 1'b0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_sd_cmd_t   = 1'b1;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_sd_dat     = 4'h0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_sd_dat_t   = 4'hF;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_sens_sclk  = 1'b1;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_sens_mosi  = 1'b0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_imu_cs_n   = 1'b1;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_mag_cs_n   = 1'b1;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_imu_sync   = 1'b0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_imu_sync_t = 1'b1;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_uart_tx    = 1'b1;
 
     always @(posedge clk96 or negedge rst_n) begin
         if (!rst_n) begin
@@ -349,7 +364,7 @@ module hdemg_rev1_top #(
             pad_imu_cs_n   <= 1'b1;
             pad_mag_cs_n   <= 1'b1;
             pad_imu_sync   <= 1'b0;
-            pad_imu_sync_t <= 1'b0;
+            pad_imu_sync_t <= 1'b1;
             pad_uart_tx    <= 1'b1;
         end else begin
             pad_afe_cs_n   <= p_cs_n;

@@ -1,5 +1,10 @@
 # Brief M1B: board top for the Rev1 pins, and headstage port select
 
+> Corrected after this brief was written (the code follows the corrections):
+> `imu_sync` is **released** from power-up, not driven low (`DESIGN.md` 5.6 and
+> 6), and the pad registers carry `DONT_TOUCH` instead of `KEEP`. Where this
+> brief says otherwise, `DESIGN.md` wins.
+
 ## 1. Purpose
 
 `port_sel` connects one of four headstage ports to the receiver and keeps the

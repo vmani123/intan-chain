@@ -8,13 +8,14 @@
 // has a weak pull: a pin that follows it both ways is released, one that reads
 // 0 against a pull-up is driven.
 //
-//  (a) idle pins at time 0, in reset and after it
+//  (a) idle pins at time 0, in reset and after it; reset waits for MMCM lock;
+//      every input pad reaches its core net
 //  (b) ID and SPI_DIV registers over the UART
 //  (c) each of the four ports: data, link check, the other three idle
 //  (d) switch: two on, none on, moved while sampling
 //  (e) ESP data lines, esp_ready, QSPI clock
 //  (f) lamps
-//  (g) the reset button during a transfer and a sweep
+//  (g) the reset button during a transfer and a sweep; it stops the clock
 //  (h) the always-on monitors
 //  (i) a second board with WITH_EMU = 1
 // ============================================================================
@@ -24,7 +25,7 @@
 
 module tb_rev1_top;
 
-    localparam int EXPECTED_CHECKS = 66;
+    localparam int EXPECTED_CHECKS = 72;
 
     localparam int N_CH        = 128;
     localparam int FPD         = 5;
@@ -104,6 +105,14 @@ module tb_rev1_top;
     defparam dut.u_mmcm.CLKOUT4_DIVIDE = 128;
     defparam dut.u_mmcm.CLKOUT5_DIVIDE = 128;
     defparam dut.u_mmcm.CLKOUT6_DIVIDE = 128;
+
+    // ---------------- outside drivers for the input-pad walk ----------------
+    reg       drv = 1'b0;
+    reg [3:0] drv_buf = 4'h0, drv_sd = 4'h0;
+    reg       drv_cmd = 1'b0;
+    assign buf_io = drv ? drv_buf : 4'bzzzz;
+    assign sd_dat = drv ? drv_sd  : 4'bzzzz;
+    assign sd_cmd = drv ? drv_cmd : 1'bz;
 
     // ---------------- pulls on the shared pins ----------------
     reg pull = 1'b1;
@@ -248,6 +257,15 @@ module tb_rev1_top;
         if (mon_en && qspi_dq !== 4'h0) gap_bad = gap_bad + 1;
     end
 
+    // The logic may leave reset only with the MMCM locked.
+    integer unlocked_run = 0;
+    always @(posedge dut.clk96)
+        if (dut.mmcm_locked !== 1'b1 && dut.rst_n !== 1'b0)
+            unlocked_run = unlocked_run + 1;
+
+    integer clk96_edges = 0;
+    always @(dut.clk96) clk96_edges = clk96_edges + 1;
+
     // QSPI clock period inside a transaction.
     real t_rise = -1.0, sclk_min = 1.0e9, sclk_max = 0.0;
     always @(negedge qspi_cs_n) t_rise = -1.0;
@@ -262,6 +280,14 @@ module tb_rev1_top;
     // Lamp edges.
     integer led0_edges = 0, led2_rises = 0, led2_falls = 0;
     real    led0_t = 0.0, led0_per = 0.0, led1_t = 0.0, led1_per = 0.0;
+    real    qcs_up_t = 0.0, led2_tail = 0.0;      // last chip select to lamp out
+    real    tail_min = 1.0e9, tail_max = 0.0;
+    always @(posedge qspi_cs_n) qcs_up_t = $realtime;
+    always @(negedge led[2]) if (mon_en) begin
+        led2_tail = $realtime - qcs_up_t;
+        if (led2_tail < tail_min) tail_min = led2_tail;
+        if (led2_tail > tail_max) tail_max = led2_tail;
+    end
     always @(led[0]) led0_edges = led0_edges + 1;
     always @(posedge led[0]) begin led0_per = $realtime - led0_t; led0_t = $realtime; end
     always @(posedge led[1]) begin led1_per = $realtime - led1_t; led1_t = $realtime; end
@@ -435,7 +461,8 @@ module tb_rev1_top;
     // ---------------- idle pins ----------------
     function automatic bit follows(input bit dummy);
         follows = qspi_dq === {4{pull}} && buf_io === {4{pull}} &&
-                  sd_cmd === pull && sd_dat === {4{pull}} && gpio === {26{pull}};
+                  sd_cmd === pull && sd_dat === {4{pull}} && gpio === {26{pull}} &&
+                  imu_sync === pull;                     // released, DESIGN 6
     endfunction
 
     task automatic check_idle(output bit ok);
@@ -451,10 +478,41 @@ module tb_rev1_top;
             for (i = 0; i < 2; i = i + 1) begin
                 pull = i[0];
                 #2;
-                ok = ok && follows(0) && imu_sync === 1'b0;
+                ok = ok && follows(0);
             end
             pull = 1'b1;
             #2;
+        end
+    endtask
+
+    // Every input pad the interim core ignores, against its core net: these are
+    // the nets rev1_core will use.
+    wire [17:0] core_pins = {dut.core_sdio_d, dut.core_sd_cd_n, dut.core_imu_miso,
+                             dut.core_mag_miso, dut.core_imu_int1, dut.core_mag_int,
+                             dut.core_buf_dq_in, dut.core_sd_dat_in,
+                             dut.core_sd_cmd_in, dut.core_esp_ready};
+
+    task automatic walk_inputs(output bit ok);
+        integer k, inv;
+        reg [17:0] pat;
+        begin
+            ok = 1'b1;
+            drv = 1'b1;
+            for (inv = 0; inv < 2; inv = inv + 1)
+                for (k = 0; k < 18; k = k + 1) begin
+                    pat = (18'd1 << k) ^ {18{inv[0]}};
+                    {sdio_d, sd_cd_n, imu_miso, mag_miso, imu_int1, mag_int,
+                     drv_buf, drv_sd, drv_cmd, esp_ready} = pat;
+                    #50;
+                    if (core_pins !== pat) begin
+                        ok = 1'b0;
+                        $display("    input walk: pins %05h, core %05h", pat, core_pins);
+                    end
+                end
+            drv = 1'b0;
+            {sdio_d, sd_cd_n, imu_miso, mag_miso, imu_int1, mag_int, esp_ready} =
+                {3'b000, 1'b1, 4'b0000, 1'b0};
+            #50;
         end
     endtask
 
@@ -513,8 +571,14 @@ module tb_rev1_top;
         #500 check_idle(ok);
         chk(ok, "idle in reset");
         chk(led === 3'b000, "lamps dark in reset");
+        // Released early: the MMCM locks 1000 ns later, and until then only
+        // the lock holds reset.
         rst_btn = 1'b0;
-        #3000;
+        #500;
+        chk(dut.mmcm_locked === 1'b0 && dut.rst_n === 1'b0 && clk96_edges > 20,
+            "still in reset while the MMCM is unlocked");
+        #2500;
+        chk(dut.mmcm_locked === 1'b1 && dut.rst_n === 1'b1, "out of reset once locked");
         emu_rst_n = 1'b1;
         #1000 check_idle(ok);
         chk(ok, "idle after reset");
@@ -525,6 +589,8 @@ module tb_rev1_top;
             ok = ok && ok2;
         end
         chk(ok, "idle whatever the inputs do");
+        walk_inputs(ok);
+        chk(ok, "every input pad reaches its core net");
         mon_en = 1'b1;
 
         // ============================================================
@@ -695,6 +761,9 @@ module tb_rev1_top;
         #150_000;
         chk(ok && ok2 && mon.dg_seen - dg0 == 3 && led2_rises - rises0 == 3 &&
             led2_falls - falls0 == 3 && led[2] === 1'b0, "one lamp pulse per transfer");
+        // LED_SEC / 20 = 4800 clocks = 50 us after the last chip select.
+        $display("    lamp stays lit %0.0f .. %0.0f ns after chip select", tail_min, tail_max);
+        chk(tail_min > 49_900.0 && tail_max < 50_100.0, "lamp pulse stretched by 50 ms");
         cmd_ok("W 00 00000000\n");
         #2_000_000;
 
@@ -717,6 +786,10 @@ module tb_rev1_top;
         #2000 check_idle(ok2);
         chk(ok && ok2, "button: pads idle at once");
         chk(led === 3'b000, "button: lamps dark");
+        base_falls = clk96_edges;
+        #1000;
+        chk(dut.mmcm_locked === 1'b0 && clk96_edges == base_falls,
+            "button: MMCM reset, clock stopped");
         rst_btn = 1'b0;
         #3000;
         mon_en = 1'b1;
@@ -727,6 +800,7 @@ module tb_rev1_top;
 
         // ============================================================
         $display("\n=== (h) monitors ===");
+        chk(unlocked_run == 0, "never out of reset without MMCM lock");
         chk(multi_bad == 0, "only one port selected");
         chk(pair_bad == 0, "pairs are complementary");
         chk(cmd_bad == 0 && cmds_seen > 1000, "whole commands only");
