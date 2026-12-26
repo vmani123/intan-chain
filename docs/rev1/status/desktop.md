@@ -117,8 +117,8 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
      index, and the elaborator never finishes. With `@(tx)` it passes.
    - `tb_rev1_psram_qpi`: `m_contend` counts a contention that lasts zero time
      (gone 1 ps later). Checked again after 1 ps, it passes.
-   - `tb_rev1_spi_hold`: Vivado's compiler had not finished reading it after 10
-     minutes. I do not know why yet.
+   `tb_rev1_spi_hold` is fine: 108 checks. Its first run hung for a reason that never
+   came back.
    `$urandom` with no argument is fine.
 16. **For the owner, not for you:** by Vivado's estimate two thirds of the typical
    power is the twelve LVDS pairs, nine of which drive unselected ports

@@ -3,9 +3,7 @@
 **Interim. The final figure waits for `rev1_core` (M7).** The desktop session
 owns this file.
 
-These are Vivado 2025.2 estimates, not measurements. Vivado itself rates them
-"low confidence": no recorded signal activity was fed in, so it assumes how often
-signals switch. The leakage and the pad figures depend much less on that guess.
+These are Vivado 2025.2 estimates, not measurements.
 
 Design: `hdemg_rev1_top` at 58b46cf, `WITH_EMU` 0, 96 MHz, placed and routed. The
 core inside is still the old `rx_top` (2,268 LUTs as logic, 2 block RAMs), so the
@@ -31,6 +29,24 @@ PSRAM, the card and the sensors idle. Expect it to rise.
 Where the typical 0.69 W goes: pads 0.47 W, the clock generator 0.10 W, leakage
 0.08 W, and everything the design computes 0.04 W.
 
+## With real switching activity
+
+The table above lets Vivado guess how often signals switch ("low confidence" in its
+own words). `fpga/vivado/power_rev1.tcl` records it in simulation instead: the board
+top in its own testbench, one headstage streaming raw at 7.8 kS/s to the ESP bus at
+8 MHz. Vivado then rates the result "medium".
+
+| Total, typical part | |
+|---|---|
+| Vivado's guess | 0.687 W |
+| Recorded, streaming | **0.660 W** |
+| Recorded, idle | 0.657 W |
+
+Streaming or not makes 3 mW of difference in the FPGA. The logic draws less than the
+guess (VCCINT 0.031 A instead of 0.054 A, typical), and what remains is constant:
+LVDS pads, clock generator, leakage. Only 1,230 of 8,616 nets could be matched by
+name, but all the pins and clocks were among them.
+
 ## What stands out: the LVDS outputs
 
 Two thirds of the typical figure is the twelve LVDS output pairs to the four
@@ -55,10 +71,15 @@ the owner**, for two reasons:
   each pair ends in its 100 ohm resistor, which sits on the headstage. Without
   one the driver behaves differently, and only a measurement will tell.
 
+## Tried and not worth it
+
+Running the clock generator's oscillator at its lowest legal speed (600 instead of
+960 MHz, still exactly 96 MHz out) saves 9 mW.
+
 ## Still to do
 
 - The same run on the real core, with the ESP bus, PSRAM, card and sensors active.
-- Activity recorded in simulation and fed in, to get past "low confidence".
+- `power_rev1.tcl` on that build, at the 2 kS/s the board is meant for.
 - A measurement on the first board.
 
 To repeat it: `build_rev1.tcl` writes `power_typ.rpt` and `power_max.rpt` into
