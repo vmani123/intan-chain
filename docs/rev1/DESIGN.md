@@ -5,10 +5,14 @@ The contract for the Rev1 board's FPGA code. `HANDOFF.md` says who does what;
 pieces meet. **The Mac session owns this file.** Propose changes in your status
 file; do not edit it from the desktop session.
 
-Scope: SystemVerilog for the Spartan-7 (XC7S50-2CSGA324C), its testbenches,
+Scope: SystemVerilog for the Spartan-7 (XC7S50-2CSGA324I), its testbenches,
 simulation models and the Python used to check simulations. **Nothing under
 `esp/` or `host/` is changed.** Where the ESP32 or the PC would have to change
 later, this file only records what the FPGA expects of them.
+
+Revised on 26 December after the new schematic (`BOARD.md`: a second PSRAM
+chip and one new pin) and after each chip's datasheet was read
+(`datasheets/`). Section 11 lists what that settled and what is still open.
 
 ---
 
@@ -20,7 +24,7 @@ later, this file only records what the FPGA expects of them.
 | Port select DIP switch | `conn_sel[3:0]`, high = on | Picks the active port |
 | ESP32-C5 link | `qspi_sclk`, `qspi_cs_n`, `qspi_dq[3:0]`, `esp_ready` | Records out, as today (SPI slave HD, FPGA is master) |
 | Spare ESP lines | `sdio_d[3:1]` | ESP → FPGA back channel (section 8). Inputs only |
-| PSRAM, 16 MB | `buf_clk`, `buf_cs_n`, `buf_io[3:0]` | Ring buffer: every record is written here |
+| PSRAM, 2 × 16 MB | `buf_clk`, `buf_cs_n[1:0]`, `buf_io[3:0]` | Ring buffer: every record is written here |
 | microSD | `sd_clk`, `sd_cmd`, `sd_dat[3:0]`, `sd_cd_n` | Long recordings and overflow, SPI mode |
 | IMU + magnetometer | `sens_sclk`, `sens_mosi`, `imu_cs_n`, `mag_cs_n`, `imu_miso`, `mag_miso`, `imu_int1`, `mag_int`, `imu_sync` | Motion records |
 | Debug UART | `uart_rx`, `uart_tx` | Register access, text protocol of `CONTRACTS.md` section 4 |
@@ -128,8 +132,8 @@ into the PSRAM and onto the card, byte for byte the same. Little-endian.
 - Total length `L = 28 + P`, always a multiple of 4. A 128-channel RAW16 record
   is **284 bytes**. No record is longer.
 - **Stream offset.** A 32-bit count of every byte of every record since reset.
-  A record's PSRAM address is its offset mod the ring size (2^24), so "resend
-  from offset X" needs no table. It is also how the PC spots gaps and
+  A record's PSRAM address is its offset mod the ring size (2^25 with both
+  chips, section 5.3), so "resend from offset X" needs no table. It is also how the PC spots gaps and
   duplicates.
 - CRC-32 is the zlib one (reflected 0xEDB88320, init and final XOR all ones) so
   `zlib.crc32` checks it. Because `t_tx` is zero when the checksum is computed
@@ -142,7 +146,7 @@ Payloads:
 |---|---|
 | RAW16 | `n_ch` × int16, channel order of `CONTRACTS.md` section 1 |
 | COMPRESSED | Codec bitstream for one sample, at most 252 bytes (`docs/rev1/CODEC.md`, written by work package C1). A sample that does not shrink is sent RAW16 |
-| SENSOR | The bytes read from the device, in bus order. `t_cap` is the tick of the data-ready edge |
+| SENSOR | The bytes read from the device, in bus order, which is **high byte first** within each value (unlike the rest of the record). IMU: 14 bytes (temperature, accelerometer X Y Z, gyroscope X Y Z, each 16-bit signed). Magnetometer: 7 bytes (the top 16 bits of X, Y, Z, then one byte holding the low 2 bits of each; unsigned). `t_cap` is the tick of the data-ready edge |
 | TIME | `unix_s` u32, `ms` u16, 0 u16, `emg_seq` u32 (the frame counter when the time message arrived). `t_cap` = tick of arrival |
 | STATUS | `ack_off`, `oldest_off`, `live_drops`, `ring_drops`, `backfill_lost`, `sd_sector`, `state`: seven u32 |
 
@@ -196,16 +200,20 @@ A byte moves when `valid && ready`. The card side ignores `sop`/`eop`/`len`.
 
 | Signal | Meaning |
 |---|---|
-| `init_done` | start-up finished; requests are honoured |
-| `req`, `we`, `addr[23:0]`, `len[6:0]` | one burst of `len` bytes (1–`BURST_MAX`). Held until `gnt` |
+| `init_done` | start-up has been tried on every chip; requests are honoured |
+| `chip_ok[1:0]` | per chip: its identity check passed. Stable once `init_done` is high |
+| `req`, `we`, `chip`, `addr[CHIP_AW-1:0]`, `len[6:0]` | one burst of `len` bytes (1–`BURST_MAX`) on chip `chip`. Held until `gnt` |
 | `gnt` | one clock: burst accepted |
 | `wdata[7:0]`, `wpop` | write: the engine takes `wdata` when it pulses `wpop`; the next byte must be there the clock after |
 | `rdata[7:0]`, `rvalid` | read: `len` bytes in order |
-| `done` | one clock: chip select is high again and the next burst may be granted |
+| `done` | one clock: chip select has been high for a full bus-clock period and the next burst may be granted |
 
 Rules the requester keeps: a burst never crosses a 1024-byte boundary
-(`addr[9:0] + len ≤ 1024`). Rules the engine keeps: chip select low no longer
-than `TCEM_CLKS`. The simulation model treats a breach of either as an error.
+(`addr[9:0] + len ≤ 1024`), and never names a chip whose `chip_ok` is low.
+Rules the engine keeps: chip select low no longer than `TCEM_CLKS`, and never
+both chip selects low. The simulation model treats a breach of any of these as
+an error. The page rule is not a formality: the part wraps to the start of the
+same page without any sign, so a breach silently damages data.
 
 ---
 
@@ -227,35 +235,75 @@ session wires them in. Mac-side modules get their exact lists in
   is enabled or counters are cleared.
 - The codec's state advances on every frame while enabled, whatever the frame
   was sent as.
-- Budget: codec pass at most 8 clocks per channel (1,024 clocks per sample),
-  so it holds at the fastest sweep, 32.6 kS/s.
+- Budget: codec pass at most 8 clocks per channel (1,024 clocks per sample).
+  The shortest sample period on Rev1 is 5,880 clocks (16.3 kS/s, `SPI_DIV` 1).
 - A sample that completes while the previous one is still waiting for
   `rec_mux` is dropped and counted (`emg_overruns`).
 - Bit-exact with `tools/rev1/codec_ref.py`, proven on committed vectors.
 
 ### 5.2 `psram_qpi`
 
-- Start-up, in this order: wait 200 µs; send exit-quad (`F5h`, 4 lines, in case
-  the part is still in quad mode from before a reconfiguration); reset-enable
-  `66h`; reset `99h`; wait 100 µs; read ID `9Fh` and keep the bytes for a
-  status register; enter quad `35h`; raise `init_done`.
-- Bursts in quad mode: write `38h` + 24-bit address + data; read `EBh` +
-  address + `RD_WAIT` (6) clocks + data.
-- `div[3:0]`: bus clock = 96 MHz / (2·`div`). Default 2 (24 MHz).
-- `rd_phase[3:0]`: input data is captured that many 96 MHz clocks after the
-  rising bus-clock edge. Default 1. This is the same idea as `PHASE_SELECT` on
-  the headstage link and exists so the read timing can be found on the bench.
-- Every opcode, the wait count, `TCEM_CLKS` (default 336 = 3.5 µs) and
-  `BURST_MAX` (default 32) are parameters, because none of them has been
-  checked against the datasheet yet (section 11).
-- Pins: `sclk`, `cs_n`, `dq_out[3:0]`, `dq_oe`, `dq_in[3:0]`.
+Checked against the ISSI datasheet. `datasheets/psram.md` has the transfers
+clock by clock and every number below with its page.
+
+- Parameters: `NCHIP` = 2, `CHIP_AW` = 24 (address bits per chip),
+  `BURST_MAX` = 32, `TCEM_CLKS` = 336 (3.5 µs; the part's limit is 4 µs),
+  `ID0_A` = `9Dh`, `ID0_B` = `0Dh`, `ID1` = `5Dh`, and every opcode.
+- Idle: clock low, every chip select high, data lines not driven. The
+  burst-length command `C0h` is never sent (it is a toggle).
+- Start-up, always at 24 MHz, for chip 0 and then chip 1:
+  1. wait 200 µs after reset (the part needs 150 µs from power-up), then give
+     one clock pulse with chip select high;
+  2. exit-quad `F5h` on four lines (2 clocks), in case the chip is still in
+     quad mode from before a reconfiguration;
+  3. reset-enable `66h`, then reset `99h`, each 8 clocks on `dq[0]` only and
+     with nothing between them; wait 200 µs;
+  4. read ID: `9Fh`, 24 address clocks, then **3 bytes** in on `dq[1]`
+     (56 clocks; all 8 ID bytes would hold chip select low too long);
+  5. the chip is good if byte 0 is `ID0_A` or `ID0_B` and byte 1 is `ID1`.
+     Otherwise repeat from step 2, 4 tries in all, then leave `chip_ok` low;
+  6. enter-quad `35h` on `dq[0]`, good chips only.
+
+  Chip select is high for at least one bus-clock period after every command.
+  `init_done` rises when every chip has been tried. The three ID bytes of each
+  chip go to a status register.
+- Bursts in quad mode, high nibble first, `dq[3]` the top bit of each nibble,
+  outputs changing on the falling bus-clock edge: write `38h` + 24-bit address
+  + data (8 + 2·`len` clocks); read `EBh` + address + 6 wait clocks with the
+  lines released + data (14 + 2·`len` clocks). Address bits above `CHIP_AW`
+  are sent as zero.
+- `fast` (input from a register, default 0): bus clock 24 MHz when 0, 48 MHz
+  when 1. Nothing slower is offered: at 16 MHz a 32-byte burst would hold chip
+  select low for longer than the part allows.
+- `rd_phase[3:0]`: the core samples `dq_in` that many 96 MHz clocks after the
+  clock in which it drove the bus clock high. The board top puts one flip-flop
+  on every output and one on every input, which costs two clocks, so the
+  default is **3**: two for the pads and one more to sit in the middle of the
+  data window. By the datasheet numbers 3 is right at 24 MHz and the first
+  thing to try at 48 MHz. Chip select stays low until the last nibble has been
+  sampled. Testbenches put the same two flip-flops between core and model.
+- Pins: `sclk`, `cs_n[NCHIP-1:0]`, `dq_out[3:0]`, `dq_oe`, `dq_in[3:0]`.
+- The simulation model (`fpga/sim/models/psram_model.sv`, one instance per
+  chip) starts in one-line mode and follows the mode commands; wraps inside
+  the 1,024-byte page as the part does **and reports it as an error**; reports
+  chip select low for more than 4 µs or high for less than one clock period,
+  and a transfer while its neighbour is also selected; drives read data as
+  unknown from 1.5 ns to 7 ns after each falling clock edge and releases the
+  lines when chip select rises, so a wrong sampling point fails the test; and
+  can be told to start in quad mode, to answer with the substitute part's ID,
+  or to be absent.
 
 ### 5.3 `ring_wr`, `ring_rd`, `ring_arb`
 
-- Ring size `2^RING_AW` bytes, `RING_AW` = 24 on the board; testbenches use
-  12–16 so wrap and overwrite are reached in milliseconds.
+- Ring size: `2^CHIP_AW` bytes per chip. With both chips good the ring is
+  `2^(CHIP_AW+1)` bytes (32 MB on the board) and bit `CHIP_AW` of the ring
+  address picks the chip. If only one chip passed its identity check, the
+  ring uses that chip alone and is half the size. `ring_chips[1:0]` (the
+  chips in use) is taken from `chip_ok` when start-up finishes, can be
+  overridden by a register, and only changes while streaming is stopped.
+  Testbenches use `CHIP_AW` 11–15 so wrap and overwrite come in milliseconds.
 - `ring_wr`: push stream in, whole-record admission into a 2,048-byte FIFO,
-  written in bursts to `addr = offset mod 2^RING_AW`. Publishes
+  written in bursts to `addr = offset mod ring size`. Publishes
   `wr_done_off`, the end of the last record completely written. Maintains the
   **boundary index**: for each `2^IDX_SHIFT`-byte block (default 64 KB), the
   low bits of the first record offset that starts in it.
@@ -287,6 +335,12 @@ session wires them in. Mac-side modules get their exact lists in
   `MAX_XFER`, for firmware that wants one length.
 - `link_en` input: when low (ESP says wireless is down) nothing is sent; live
   records then drop and are backfilled later.
+- Data-line drive (`dq_oe`): the four data lines are driven during a
+  transfer, and held low between transfers while `esp_ready` is high. When
+  `esp_ready` is low and no transfer is running they are released:
+  `qspi_dq[1]` reaches one of the module's boot-strap pins (IO2), and a low
+  ready line is how a module in reset or booting looks. Clock (low) and chip
+  select (high) are always driven.
 
 ### 5.5 `sd_spi_writer` (desktop)
 
@@ -362,13 +416,15 @@ module sens_reader #(
     input  wire        mag_miso,
     input  wire        imu_int1,           // asynchronous
     input  wire        mag_int,            // asynchronous
-    output wire        imu_sync_o,         // the IMU's FSYNC pin: driven low unless told otherwise
+    output wire        imu_sync_o,         // the IMU's pin 9: low, or a 32 kHz clock (imu_clkin_en)
     output wire        imu_sync_oe,
     input  wire        imu_en,
     input  wire        mag_en,
+    input  wire        imu_clkin_en,       // 1: 32 kHz on pin 9 and the external-clock set-up entries
     input  wire        init_go,            // strobe: run the set-up list for the enabled devices
     input  wire [31:0] imu_period,         // ticks between reads; 0 = read on the interrupt line
     input  wire [31:0] mag_period,
+    input  wire [31:0] wd_ticks,           // interrupt mode: read anyway after this long with no edge; 0 = off
     input  wire [31:0] tick,
     input  wire        pt_go,              // host pass-through: one register access
     input  wire        pt_dev,             // 0 IMU, 1 magnetometer
@@ -389,21 +445,56 @@ module sens_reader #(
     output wire [7:0]  s_data,
     output wire [7:0]  imu_id,             // identity bytes read during set-up
     output wire [7:0]  mag_id,
+    output wire        imu_id_ok,          // the identity byte was the expected one
+    output wire        mag_id_ok,
     output wire        init_done,
     output wire [31:0] imu_count,
     output wire [31:0] mag_count,
-    output wire [31:0] overruns            // a reading was ready while the last was still waiting
+    output wire [31:0] overruns,           // a reading was ready while the last was still waiting
+    output wire [31:0] timeouts            // reads started by the watchdog, not by an interrupt
 );
 ```
 
-- A scripted bus engine, not chip-specific logic. Per device: a set-up list of
-  register writes and one read descriptor (start register, byte count), kept
-  in one include file (`sens_script.svh`) so values can be corrected from the
-  datasheets without touching the logic.
+Checked against both datasheets: `datasheets/imu.md` and `datasheets/mag.md`
+hold the register lists with every value and its page ("Proposed start-up
+list", "Sample read", "Per-sample sequence").
+
+- A scripted bus engine, not chip-specific logic. The script is one include
+  file (`sens_script.svh`), so values can be corrected without touching the
+  logic. Per device it holds: a set-up list whose entries are *wait* (a time),
+  *write* (register, value) or *read and compare* (register, expected value,
+  which sets `*_id_ok`); the sample read (first register, byte count); and a
+  list of writes to send after every sample read (may be empty).
+- Bus: SPI mode 3 (the clock idles high, data is sampled on the rising edge),
+  most significant bit first; the first byte is the read flag in bit 7 and
+  then the address. **`sens_mosi` changes only while `sens_sclk` is low:**
+  never while it is high, and never while idle. The shared clock and data
+  lines are also both chips' I²C pins, and a chip whose select is high could
+  take a data edge during clock-high for an I²C start. The chip models report
+  such an edge as an error.
+- The IMU's I²C is switched off in the set-up (`4Ch` = `33h`) **even when only
+  the magnetometer is enabled**, and the IMU's bank register is written to 0
+  before anything else. The magnetometer has no such switch, hence the rule
+  above.
+- The two interrupt lines are ignored until set-up has finished (before then
+  one floats and the other has the wrong polarity; the pin file gives both a
+  pull-down). After that a rising edge starts a sample read and its tick is
+  `t_cap`. The magnetometer's interrupt has to be cleared after every read
+  (write `08h` = `01h`): that is its after-read list.
+- Watchdog: in interrupt mode, when no edge has come for `wd_ticks`, read
+  anyway and count it in `timeouts`, so one lost interrupt cannot stop a
+  device for good.
+- `imu_clkin_en` high: `imu_sync_o` carries a 32 kHz square wave (96 MHz /
+  3,000) and the set-up list includes the external-clock entries, which ties
+  the IMU's sample rate to the EMG clock. Low (the default): the pin is
+  driven low, which the datasheet confirms is right for an unused pin. This
+  option is the last thing to build.
 - The pass-through lets the host read and write any sensor register over the
-  debug UART, so the set-up list can be found on the bench.
+  debug UART, so the lists can be corrected on the bench. Bit 7 of `pt_reg` is
+  ignored. The magnetometer's control registers cannot be read back.
 - Both chips share the clock and data-out pins, with separate chip selects and
   data-in pins. A reading is one burst; the two devices never overlap.
+  Payloads: IMU 14 bytes from `1Dh`, magnetometer 7 bytes from `00h`.
 
 ### 5.7 `backchan_rx`, `stream_ctrl`
 
@@ -427,9 +518,19 @@ every `status_period` ticks (0 = never).
   port; the 100 Ω input termination is already in the generated XDC.
 - `WITH_EMU = 1` builds the on-chip emulated headstages, reached with `MODE`
   bit3 as on the Arty; the LVDS outputs then stay idle.
-- `imu_sync` is driven low. `gpio[25:0]` and `sdio_d[3:1]` are never driven.
-- LEDs: `led[0]` running, `led[1]` a transfer went to the ESP (stretched),
-  `led[2]` headstage link check passing.
+- `imu_sync` is driven low unless the IMU's external clock is switched on.
+  `gpio[25:0]` and `sdio_d[3:1]` are never driven.
+- `buf_cs_n[1:0]`: one chip select per PSRAM chip. Every PSRAM, ESP, card and
+  sensor pad has one flip-flop in each direction.
+- Pulls set in the generated pin file: pull-down on `esp_ready`, `imu_int1`
+  and `mag_int`; pull-up on `buf_io[1:0]` (the board pulls up only
+  `buf_io[3:2]`), so a missing PSRAM chip reads as all ones.
+- `sd_cd_n` is taken as low = card present; a register bit inverts it,
+  because the schematic does not show which way the socket's switch works.
+- LEDs, as labelled on the schematic. `led[0]` "Receiver Running": lit while
+  sampling runs, blinking at 4 Hz if the headstage link check is failing.
+  `led[1]` "FPGA Heartbeat": blinks at 1 Hz whenever the clock is locked.
+  `led[2]` "QSPI Active": a stretched pulse for each transfer to the ESP.
 
 ---
 
@@ -464,11 +565,18 @@ and every item below is off by default.
 | `03` TIME | `unix_s` u32, `ms` u16 | wall-clock time now; the FPGA emits a TIME record |
 | `04` LINK | `state` u8 | 0 = wireless down, 1 = up |
 
-- **Link level**: `sdio_d[2]` high = wireless up, as a faster alternative to the
-  LINK message. `sdio_d[3]` is spare.
-- Which ESP pins those three nets reach, and whether any is a boot-strap pin,
-  has not been confirmed from the schematic. The FPGA only ever listens on
-  them.
+- **Link level**: `sdio_d[2]` **low** = wireless up, as a faster alternative
+  to the LINK message. The line has a pull-up and reads high whenever the
+  module is in reset, booting, or running firmware that does not drive it, so
+  high has to mean "not up". A register bit inverts it. `sdio_d[3]` is spare.
+- The pins behind those nets (`BOARD.md`, `datasheets/esp32c5.md`):
+  `sdio_d[1]` is the module's IO7, `sdio_d[2]` IO14, `sdio_d[3]` IO13, each
+  with a 10 k pull-up, so an idle UART line reads high as it should. IO13 and
+  IO14 are the module's USB pins until firmware releases them. IO7 is a
+  boot-strap pin with no effect at default settings. The FPGA only ever
+  listens on all three.
+- The real-time clock chip is wired to the ESP alone, so the TIME message is
+  the only way the FPGA learns the time of day.
 
 ---
 
@@ -478,8 +586,8 @@ Kept as small as possible so the Arty builds are bit-for-bit what they were.
 
 | File | Change | Default keeps old behaviour? |
 |---|---|---|
-| `fpga/rtl/rx/spi_master.sv` | parameter `CS_HOLD` (ticks from the last clock edge to chip select rising). Rev1 uses 2: the review's fix H1, which gives module B's last bit the same two ticks as every other bit | yes, 1 |
-| `fpga/rtl/rx/ctrl_regs.sv` | extension bus for `40`–`7F`; parameters `ID_VALUE` and `SPI_DIV_RESET` (Rev1: 1, because `SPI_DIV` 0 runs the converters 9 % faster than the chip allows, review item M1) | yes |
+| `fpga/rtl/rx/spi_master.sv` | parameter `CS_HOLD` (ticks from the last clock edge to chip select rising). Rev1 uses 2: the review's fix H1, which gives module B's last bit the same two ticks as every other bit. The datasheet asks for 20.8 ns there; one tick at `SPI_DIV` 1 is exactly that, two ticks is 41.7 ns. Chip select is then low for ticks 0–65 and high for 66–83 of each 84-tick command, where `CONTRACTS.md` section 6 describes 0–64 | yes, 1 |
+| `fpga/rtl/rx/ctrl_regs.sv` | extension bus for `40`–`7F`; parameters `ID_VALUE`, `SPI_DIV_RESET` and `SPI_DIV_MIN`. Rev1: minimum 1, and a write below the minimum is stored as the minimum, because `SPI_DIV` 0 gives the converters 875 ns per sample where the chip needs 950 ns (review item M1) and the host's bring-up tool writes 0 unless told otherwise. Rev1 reset value 3: the setting with a clean bench record (no errors in 20,040 sweeps); 1 is within the datasheet but showed errors on the Arty bench with two chips, so it has to be proven on the real board first. 128 channels: up to 16.3 kS/s at 1, 8.1 kS/s at 3 | yes |
 | `fpga/rtl/rx/rx_top.sv` | tie off the extension bus | yes |
 | `fpga/sim/run_sim.sh` | call `fpga/sim/run_rev1_sim.sh` at the end | adds tests only |
 | `CONTRACTS.md` | not changed. Rev1's wire format is this file | — |
@@ -516,22 +624,42 @@ Kept as small as possible so the Arty builds are bit-for-bit what they were.
 
 ---
 
-## 11. Not yet checked against a datasheet
+## 11. What the datasheets settled, and what is still open
 
-These came from the layout owner's notes or from memory. Each is a parameter
-or a table entry so it can be corrected in one place.
+**Settled on 26 December** (fact sheets with page numbers in `datasheets/`,
+board facts in `BOARD.md`):
 
-| Item | Assumed | Source |
-|---|---|---|
-| PSRAM opcodes (`35h` `F5h` `66h` `99h` `9Fh` `38h` `EBh`), 6 wait clocks on quad read | as listed | memory + layout notes |
-| PSRAM chip-select low limit | 4 µs (design uses 3.5) | layout notes |
-| PSRAM burst may not cross a 1,024-byte page; none across 8 MB | never cross 1,024 | layout notes |
-| PSRAM power-up wait | 150 µs (design waits 200) | layout notes |
-| PSRAM read timing at 24 MHz | `rd_phase` found on the bench | — |
-| IMU and magnetometer register addresses and set-up values | in `sens_script.svh` | memory |
-| IMU FSYNC pin should be low when unused | driven low | memory |
-| microSD pull-ups on the unused data lines | assumed on the board | open with the layout owner |
-| ESP pins behind `sdio_d[3:1]` | unknown | schematic not traced |
+| Item | Result |
+|---|---|
+| PSRAM opcodes and the 6 wait clocks on a quad read | as assumed |
+| PSRAM chip-select low limit | 4 µs up to 85 °C, as assumed; the design uses 3.5 µs. Consequence: only 24 and 48 MHz are offered, and the ID read is 3 bytes |
+| PSRAM page rule | 1,024 bytes, and stricter than assumed: the part wraps inside the page silently at any speed. It also covers the boundary between the two dies inside each chip |
+| PSRAM power-up wait | 150 µs; the design waits 200 |
+| PSRAM read timing | sampling point worked out from the datasheet for 24 MHz (`rd_phase` 3 on the board) |
+| IMU and magnetometer registers | start-up lists written from the datasheets; the buses need SPI mode 3 and the data-line rule of section 5.6 |
+| IMU pin 9 when unused | drive low, as assumed. It can also take a 32 kHz clock |
+| microSD pull-ups | present on every card line |
+| ESP pins behind `sdio_d[3:1]` | IO7, IO14, IO13, each pulled up |
+| Headstage chip-select hold and conversion time | 20.8 ns and 950 ns: `CS_HOLD` 2 and `SPI_DIV` ≥ 1 are right |
+
+**Still open.** Each is a parameter, a register or a table entry, so it can be
+corrected in one place.
+
+| Item | Where it stands |
+|---|---|
+| Everything in `BOARD.md` | read from the schematic PDF; the desktop session confirms it in Altium (package DA) |
+| PSRAM read sampling point at 48 MHz | first guess `rd_phase` 3; needs the Vivado timing report and a sweep on the board |
+| PSRAM wait after a software reset | the datasheet gives none; 200 µs used |
+| IMU datasheet revision | the 2020 revision (1.2) was read; compare the register list with the current one before power-on |
+| Sensors: address auto-increment over SPI, and whether a burst read is one coherent sample | neither datasheet says so in words; compare a burst with single reads on the bench |
+| Magnetometer at 200 Hz | the datasheet contradicts itself on the bandwidth setting; measure the real rate |
+| Magnetometer interrupt | not stated whether it falls by itself; the clear is always sent and the watchdog covers a miss |
+| Card-detect switch | assumed closed to ground with a card in; register bit |
+| ESP boot-strap pin IO2 (`qspi_dq[1]`) | the datasheets do not say what it selects; the data lines are released while the module is not ready |
+| ESP SPI slave command bytes and dummy clocks | not in the datasheets; taken from the existing code, which runs against an ESP32-C5 dev board |
+| Headstage LVDS levels against `LVDS_25` | the RHD2164 datasheet defers to the RHD2000 series one, which has not been read |
+| Headstage sampling phase | must be scanned for each board and cable; the reset value will not suit a 1 m cable |
+| `SPI_DIV` 1 on real headstages | legal by the datasheet, not yet proven; reset value is 3 |
 
 A simulation model written from the same assumption as the design proves the
 logic, not the assumption. Say so wherever it applies.

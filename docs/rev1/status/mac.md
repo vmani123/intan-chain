@@ -18,19 +18,32 @@ Only the Mac session edits this file. States are defined in `../PLAN.md`.
 ## For the other session
 
 1. **D0 first, please:** in your status file, say what the desktop has: OS,
-   Vivado version and path (or none), which simulators, whether Icarus Verilog
-   is installed. The split in `PLAN.md` assumes a local Vivado; it says what
-   to do if there is none.
-2. The exact port lists you build against are in `DESIGN.md` sections 5.5
+   Vivado version and path, which simulators, whether Icarus Verilog is
+   installed.
+2. **Then DA, the Altium check** (`PLAN.md`). The project owner asked for it
+   and only the desktop can open Altium. The 26 December schematic added a
+   second PSRAM chip with a new FPGA pin (`BUF_CS2`, read as ball J15 from the
+   PDF). `BOARD.md` lists what was read and the five things to confirm. The
+   pin files already carry the new pin through
+   `fpga/boards/hdemg_rev1_netlist_additions.csv`; a fresh netlist export
+   from Altium should replace that stop-gap, and the Vivado pin check has to
+   be run again (110 ports now).
+3. The exact port lists you build against are in `DESIGN.md` sections 5.5
    (`sd_spi_writer`) and 5.6 (`sens_reader`), with the record-source
-   handshake in 4.2. If either list cannot work, say what you need changed
-   before building around it.
-3. The sensor register values and the PSRAM numbers have not been checked
-   against datasheets (`DESIGN.md` section 11). Keep them in tables.
+   handshake in 4.2. **5.6 changed on 26 December** after the datasheets were
+   read: clock mode 3, the rule about when the data line may change, set-up
+   lists with waits and identity checks, an after-read write for the
+   magnetometer, a watchdog, and three new ports. The register lists to start
+   from are in `datasheets/imu.md` and `datasheets/mag.md`.
+4. `buf_cs_n` is now two bits wide in the pin-check top and the pin file.
+5. For the worst-case power figure use the industrial grade (`PLAN.md`
+   recipe); the board's FPGA is now the `-2I` part.
 
 ## Not finished, only simulated, or still assumed
 
-Nothing built yet. See `DESIGN.md` section 11 for the unchecked assumptions.
+Nothing built yet. `DESIGN.md` section 11 lists what the datasheets settled
+and what is still open. The Vivado pin check result in the repository is from
+19 December, before the new pin: it is out of date until the desktop reruns it.
 
 ## Log
 
@@ -41,3 +54,28 @@ reported a pass, a failing test, a hung test (killed at its time limit), a
 compile error and a failed post-check correctly; the throwaways are not in the
 repository. Existing eight testbenches re-run after the change: 8/8 pass,
 and the contract and pin-table checks pass. No Rev1 RTL exists yet; waiting for the go-ahead.
+
+**2026-12-26 02:05 EST** The project owner asked for the datasheets to be found and
+read before any code, and for the desktop to check Altium. Done on the Mac:
+
+- Found a newer schematic PDF (dated 26 December) and compared it with the
+  22 December one. Changes: a second PSRAM chip on a new pin, the FPGA is the
+  industrial grade, a different oscillator and 2.5 V regulator. Everything
+  read from it is in `BOARD.md`, including the ESP pin behind every FPGA
+  line, which was unknown before.
+- Fetched and read datasheets for the PSRAM (and its possible substitute),
+  IMU, magnetometer, ESP32-C5 module and chip, and RHD2164. One fact sheet
+  each in `datasheets/`, written by Opus agents and spot-checked by me against
+  the datasheet text (PSRAM limits and ID bytes, IMU register names,
+  magnetometer interrupt and timing, RHD2164 timing table). Not fetched: the
+  current IMU revision, the RHD2000 series datasheet, CP2105, the Spartan-7
+  data sheet, the SD specification, the card socket (`datasheets/README.md`).
+- `DESIGN.md` revised: two PSRAM chips (32 MB) with a fallback to one; only 24
+  and 48 MHz on the PSRAM bus; 3-byte ID read; sensor bus rules; link-up line
+  is now active low; ESP data lines released while the module is not ready;
+  `SPI_DIV` floor 1 and reset value 3 on Rev1; LEDs as labelled on the
+  schematic. Section 11 now separates settled from open.
+- Pin files: `buf_cs_n[1:0]` with the new pin on J15, pull-ups on
+  `buf_io[1:0]`, pull-downs on the two sensor interrupt lines. Existing eight
+  testbenches re-run after the pin-check top changed: 8/8 pass. The pin check
+  in Vivado has **not** been rerun (no Vivado here): package DA.

@@ -7,23 +7,26 @@ HD-EMG board in parallel, overnight, through this branch (`rev1-board`):
   simulator but no Vivado;
 - the **desktop session**, on the project owner's home computer.
 
-Read in this order: this file, `DESIGN.md` (what is being built),
-`PLAN.md` (who builds what, and what "done" means), then the other session's
-status file.
+Read in this order: this file, `BOARD.md` (what the newest schematic says),
+`DESIGN.md` (what is being built), `PLAN.md` (who builds what, and what "done"
+means), then the other session's status file. `datasheets/` holds the facts
+taken from each chip's datasheet.
 
 ## The job in one paragraph
 
-The board is a Spartan-7 (XC7S50-2CSGA324C) that reads up to 128 EMG channels
+The board is a Spartan-7 (XC7S50-2CSGA324I) that reads up to 128 EMG channels
 from two RHD2164 chips over LVDS, and passes them to an ESP32-C5 for Wi-Fi. The
 code that exists today (`fpga/rtl/rx/`, built for Arty dev boards) receives the
 samples and sends fixed five-sample packets to the ESP. The Rev1 code keeps
 that receiver and adds: a board top for the real pins and four headstage ports;
 a record format with a checksum and a stream offset; one sample-by-sample
-compression codec; a ring buffer in the on-board 16 MB PSRAM that holds every
-record, so data the radio could not take is sent afterwards; a microSD writer;
+compression codec; a ring buffer in the on-board PSRAM (two 16 MB chips since
+the 26 December schematic) that holds every record, so data the radio could
+not take is sent afterwards; a microSD writer;
 an IMU and magnetometer reader; and a way for the ESP to report the time and
-that wireless is down. Pin assignments were already proven legal in Vivado
-(`fpga/boards/hdemg_rev1_pincheck_result.txt`).
+that wireless is down. Pin assignments were proven legal in Vivado on
+19 December (`fpga/boards/hdemg_rev1_pincheck_result.txt`); one pin has been
+added since, so that check must be run again (desktop package DA).
 
 ## Scope
 
@@ -48,9 +51,13 @@ that wireless is down. Pin assignments were already proven legal in Vivado
 5. Use only a Vivado installed on your own machine. Do not connect to the
    university's remote machines for this work; the project owner has asked
    for that to stay off for now.
-6. Do not download datasheets or other files unless the project owner has
-   said yes in your own session. Facts that have not been checked against a
-   datasheet are listed in `DESIGN.md` section 11: keep them as parameters.
+6. The project owner has approved fetching datasheets from manufacturer and
+   distributor sites; `datasheets/README.md` lists the ones already read and
+   where they came from. Fetch plainly: if a site refuses an automated fetch,
+   leave it and note it; do not work around the refusal. Any other download
+   still needs the owner's yes in your own session. Do not commit datasheet
+   PDFs. Facts not yet checked against a datasheet are listed in `DESIGN.md`
+   section 11: keep them as parameters.
 7. No secrets, credentials or personal details in the repository.
 8. Report what happened, not what was hoped. A test that was not run was not
    run; a number that was estimated is an estimate.
@@ -59,17 +66,18 @@ that wireless is down. Pin assignments were already proven legal in Vivado
 
 | Mac session | Desktop session |
 |---|---|
-| `docs/rev1/DESIGN.md`, `PLAN.md`, `HANDOFF.md`, `CODEC.md`, `REGISTERS.md`, `briefs/` | `docs/rev1/reports/` |
+| `docs/rev1/DESIGN.md`, `PLAN.md`, `HANDOFF.md`, `BOARD.md`, `CODEC.md`, `REGISTERS.md`, `briefs/`, `datasheets/` | `docs/rev1/reports/` |
 | `docs/rev1/status/mac.md` | `docs/rev1/status/desktop.md` |
 | `fpga/boards/hdemg_rev1_top.sv` | `fpga/boards/hdemg_rev1_timing.xdc` |
 | `fpga/rtl/rev1/` except the two desktop modules | `fpga/rtl/rev1/sd_*.sv`, `sens_*.sv`, `sens_script.svh` |
 | `fpga/rtl/rx/*` (the two small changes in `DESIGN.md` section 9) | `fpga/vivado/build_rev1.tcl`, `ooc_rev1.tcl` |
 | `fpga/sim/tb_rev1_*` for its modules, `fpga/sim/models/psram_model.sv`, `fpga/sim/qspi_*` | `fpga/sim/tb_rev1_sd*`, `tb_rev1_sens*`, `fpga/sim/models/sd_*`, `icm*`, `mmc*` |
 | `fpga/sim/rev1/*.f` for its testbenches | `fpga/sim/rev1/*.f` for its testbenches |
-| `fpga/sim/run_sim.sh`, `run_rev1_sim.sh`, `Makefile`, `tools/rev1/` | — |
+| `fpga/sim/run_sim.sh`, `run_rev1_sim.sh`, `Makefile`, `tools/`, `fpga/boards/hdemg_rev1_netlist_additions.csv`, `hdemg_rev1_pincheck_top.sv` | `fpga/boards/hdemg_rev1_netlist_pins.csv` (a fresh export from Altium replaces it, package DA), `hdemg_rev1_pincheck_result.txt` (written by the Vivado pin check) |
 
 Generated files (`fpga/boards/hdemg_rev1_pins.xdc`, `hdemg_rev1_pinmap.csv`)
-are never edited by hand by either session.
+are never edited by hand by either session: change the netlist table and run
+`python3 tools/gen_rev1_pins.py`.
 
 ## How the two sessions talk
 
@@ -113,7 +121,8 @@ through the session's main thread.
 | | Mac | Desktop |
 |---|---|---|
 | Simulator | Icarus Verilog 13.0 (`iverilog -g2012`) | to be reported in D0 |
-| Vivado | none | to be reported in D0 |
+| Vivado | none | installed locally (the owner says so); version in D0 |
+| Altium | none, and the Altium 365 site is blocked on the Mac | Altium Designer with the board project, and Altium 365 |
 | Python | 3.14 with numpy in a venv; checks themselves use the standard library only | to be reported |
 | `make` | does not run (Xcode licence); use the scripts directly | — |
 

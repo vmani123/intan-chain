@@ -24,7 +24,8 @@ module tb_hdemg_rev1_pincheck;
     wire        qspi_sclk, qspi_cs_n, esp_ready;
     wire [3:0]  qspi_dq, buf_io, sd_dat;
     wire [3:1]  sdio_d;
-    wire        buf_clk, buf_cs_n, sd_clk, sd_cmd;
+    wire        buf_clk, sd_clk, sd_cmd;
+    wire [1:0]  buf_cs_n;
     wire        sens_sclk, sens_mosi, imu_cs_n, mag_cs_n, imu_sync, uart_tx;
     wire [2:0]  led;
     wire [25:0] gpio;
@@ -76,7 +77,7 @@ module tb_hdemg_rev1_pincheck;
         check(mosi_p === 4'h0 && mosi_n === 4'hF, "AFE MOSI idle low");
         check(qspi_sclk === 1'b0 && buf_clk === 1'b0 && sd_clk === 1'b0
               && sens_sclk === 1'b0, "single-ended clocks idle low");
-        check(buf_cs_n === 1'b1 && imu_cs_n === 1'b1 && mag_cs_n === 1'b1,
+        check(buf_cs_n === 2'b11 && imu_cs_n === 1'b1 && mag_cs_n === 1'b1,
               "chip selects idle high");
         check(sens_mosi === 1'b0, "sensor MOSI idle low");
         check(uart_tx === 1'b1, "UART TX idle high");

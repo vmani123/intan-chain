@@ -50,7 +50,7 @@ module hdemg_rev1_pincheck_top (
 
     // PSRAM buffer (IS66WVS16M8FBLL)
     output wire        buf_clk,
-    output wire        buf_cs_n,
+    output wire [1:0]  buf_cs_n,      // one per PSRAM chip (IC3, IC13)
     inout  wire [3:0]  buf_io,
 
     // microSD, 4-bit
@@ -147,7 +147,7 @@ module hdemg_rev1_pincheck_top (
     // ------------------------------------------------------------------
     assign qspi_sclk = 1'b0;
     assign buf_clk   = 1'b0;
-    assign buf_cs_n  = 1'b1;
+    assign buf_cs_n  = 2'b11;
     assign sd_clk    = 1'b0;
     assign sens_sclk = 1'b0;
     assign sens_mosi = 1'b0;

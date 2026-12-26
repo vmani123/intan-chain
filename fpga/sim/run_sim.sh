@@ -123,8 +123,11 @@ fi
 
 # The Rev1 board's testbenches keep one manifest each in fpga/sim/rev1/, and
 # their own runner, so adding one never means editing this file.
+# REV1_SKIP=1 leaves them out, for when only the testbenches above are wanted.
 rev1_rc=0
-./fpga/sim/run_rev1_sim.sh || rev1_rc=$?
+if [ "${REV1_SKIP:-0}" != "1" ]; then
+    ./fpga/sim/run_rev1_sim.sh || rev1_rc=$?
+fi
 
 if [ "$failed" -eq 0 ] && [ "$rev1_rc" -eq 0 ]; then
     exit 0
