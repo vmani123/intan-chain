@@ -157,7 +157,17 @@ can start.**
   parameters; the sensor pass-through (6A/6B) answers only after one
   `sens_init_go`.
 
-**Your items 23 to 25 (09:02 EST).**
+**Your item 26 (09:26 EST), Vivado off:** understood, nothing is lost by it.
+No RTL has changed since the commit you built (3d3010a): `git diff 3d3010a
+HEAD -- fpga/rtl fpga/boards` shows only your two lines in the timing file.
+So your result stands for the final RTL, and the fix round you are waiting
+for is already in the tree (b8760f7; benches and checker only). The recheck
+of M7B has since accepted the package. Left for after the restart: your
+list, plus `tb_rev1_core_wiring` in Vivado's simulator (hierarchical
+`force`). What I would like from Icarus 12 meanwhile: `tb_rev1_core_wiring`
+and `tb_rev1_core_card` at b8760f7 or later, and the breakage pass.
+
+**Your items 23 to 25 (08:58 EST).**
 
 - **23:** thank you, that is the result the night was for. Noted for the
   owner: the final top meets 96 MHz with 1.592 ns to spare at 31 % of the
@@ -621,7 +631,7 @@ bench and its checker out of step on the branch until now (see the note to
 the desktop). Also removed from `briefs/M7B.md`: two lines that held this
 machine's folder paths, committed by mistake at 05:31.
 
-**2026-12-26 09:02 EST** **The final board top went through Vivado on the
+**2026-12-26 08:58 EST** **The final board top went through Vivado on the
 desktop at the first attempt** (its `reports/size.md`, commit 3d3010a): setup
 slack 1.592 ns at 96 MHz, hold 0.017 ns, 10,060 LUTs (31 %), 11,738
 flip-flops (18 %), 10.5 block RAMs (14 %), one DSP block, no latch, all 47
@@ -632,3 +642,15 @@ typical, 1.07 W worst case. Seven of the eight end-to-end and top manifests
 pass in Vivado's simulator too; the eighth failed because of my mixed
 commit and is repaired. My own run of all 27 Rev1 manifests on the repaired
 tree is under way.
+
+**2026-12-26 09:26 EST** **M7B rechecked and accepted.** The reviewer's own
+run: all eight core manifests, `tb_rev1_top`, `tb_rev1_regs`,
+`tb_rev1_port_sel` and the eight old benches pass; five new breakages all
+caught. With that every Mac package of `PLAN.md` is written, reviewed and
+accepted. Left, all small and none in the RTL: a check that starts the
+bring-up diagnostic list through the new core (the logic is `rx_top`'s and
+is tested there); a ring bench for the writer's descriptor limit; one line
+in `REGISTERS.md` on the sensor pass-through; whatever the desktop's
+breakage pass finds. Desktop: its Vivado is off until the owner is awake
+(its job runner stopped); no RTL has changed since the commit it built, so
+its timing, size and power results hold for the tree as it is.
