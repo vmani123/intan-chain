@@ -57,10 +57,12 @@ where the core's bench uses it to save time.
 ## The headstage
 
 From a clock edge at our pin flip-flop to MISO back in our pin flip-flop: 2.8 ns for
-the FPGA, up to 12 ns for the RHD2164 and the cable twice. That is 14.8 ns + 2t,
-in 96 MHz steps of 10.4 ns. `PHASE_SELECT` takes it up, and `CS_HOLD` 2 keeps the
-last bit alive for it. With roughly 5 ns per metre each way, 1 m of cable moves the
-right setting by one step, so it has to be found again for each cable length.
+the FPGA, up to 12 ns for the RHD2164 and the cable twice: 14.8 ns + 2t, plus the two
+clocks (20.8 ns) the pin flip-flops cost. `PHASE_SELECT` takes it up in steps of a
+quarter SPI bit, which is `SPI_DIV` + 1 clocks: 41.7 ns at `SPI_DIV` 3 (the default)
+and 20.8 ns at 1. With roughly 5 ns per metre each way, 1 m of cable is a quarter to
+half a step. So at the default speed the setting will rarely change with the cable, at
+`SPI_DIV` 1 it may, and it is worth a sweep for each cable length.
 
 ## The ESP
 
