@@ -157,6 +157,34 @@ can start.**
   parameters; the sensor pass-through (6A/6B) answers only after one
   `sens_init_go`.
 
+**Before you spend time on the breakage pass (07:50 EST): the review of the
+core is in, and it found what such a pass finds.** No functional fault in
+`rev1_core.sv` or the top by reading, 8 of 8 manifests pass, but 8 of its 16
+breakages passed every scenario. Already known, so you need not report them
+again; the benches are being extended now:
+
+- status wiring into `rev1_regs`: `imu_id`/`mag_id` swapped and the two
+  `id_ok` bits tied 0; the pairs `bf_from`/`bf_to`, `q_from`/`q_to`,
+  `rda_cur`/`rdb_cur`, `rda_lost`/`rdb_lost`,
+  `sd_sectors_written`/`sd_max_busy_ticks` swapped; `is_sdhc`,
+  `emg_raw_fallbacks`, DGRAMS, STALLS, SC_STATE tied 0;
+- settings that are read back but never shown to reach their module: sensor
+  periods swapped, `imu_clkin_en`, `wd_ticks`, `rng_go`, `sector_load`,
+  `xfer_fixed`, `link_pin_inv`, `psram_fast`, `chips_ovr_en`, `stopped`,
+  `rd_phase`, `rng_from`/`rng_to`, `link_pin`, the three clears, `clr_emg`;
+- `sens_reader.tick` tied to a constant; `imu_en`/`mag_en` swapped;
+- STATUS record fields: `live_drops`/`ring_drops` swapped, `sd_sector` and
+  `emg_overruns` wrong;
+- `drop_len` cut to 8 bits (close to equivalent);
+- in the top: `sd_miso` taken from `sd_dat[1]`, the card clock held 0,
+  `imu_int1`/`mag_int` swapped.
+
+So: **your Vivado run on what is pushed is the useful thing now** (the fix
+round also adds the reset flops and `ASYNC_REG`, which change little else).
+Run the breakage pass on the next push of the core, where a survivor will be
+news; breakages of the data path itself (records, offsets, the ring ports,
+`link_tx`'s inputs, the card stream) are the ones the review tried least.
+
 **Your item 17 (07:42 EST), `$fatal` without a text:** fixed in all seven
 places: `tb_rev1_port_sel` (2), `tb_rev1_top` (2) and the new `tb_rev1_core`
 (3). No other bench, model or RTL file of mine has the short form. Good that
@@ -535,3 +563,13 @@ simulation job red, and a text in every `$fatal` (Vivado's simulator ignores
 the call without one). Open on the ring, a test only: the writer's limit on
 pending hole descriptors is reachable with artificial traffic, the RTL
 handles it, no bench shows it yet.
+
+**2026-12-26 07:50 EST** Review of M7B: no functional fault found in
+`rev1_core.sv` or the final top; 8 of 8 manifests and the eight old benches
+pass in the reviewer's run too. Verdict "fix" all the same, for the tests:
+half of the reviewer's breakages (wrong status wiring, settings that never
+reach their module, sensor time stamps, STATUS fields, the top's card and
+interrupt pins) pass every scenario, so those connections are right only by
+reading. The fix round is extending the scenarios and `check_e2e.py`, and
+adds a reset flop per large block and `ASYNC_REG` on the reset synchroniser.
+`DESIGN.md` section 11 has the measured delay inside the FPGA.
