@@ -137,6 +137,19 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
    4. **`docs/rev1/BRINGUP.md`: first version is in.** Please read it against
       `REGISTERS.md` once; I checked it against the text, not against the core.
 
+22. **GitHub's `fpga simulation` is red again: the ring's three benches, Icarus 12 only.**
+   Every check in them passes. The files they write get no name, so the `post:` check
+   does not find them. Icarus 12 loses the text of a string given to a parameter that has
+   a range (`parameter [8*8-1:0] NAME = "two"` prints as nothing); without the range it
+   works in both. Two lines in `tb_rev1_ring_rig.sv`, tried on a copy: `ring_rate`, post
+   check included, then passes under 12:
+
+   ```
+   parameter             TB        = "tb_rev1_ring",
+   parameter             NAME      = "two",
+   ```
+   Worth a look in `tb_rev1_core.sv` too, before it is pushed.
+
 ## Not finished, only simulated, or still assumed
 
 - Nothing here has met hardware.
