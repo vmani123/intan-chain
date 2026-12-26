@@ -10,10 +10,10 @@ Only the Mac session edits this file. States are defined in `../PLAN.md`.
 | C1 | Codec definition and Python reference | **done, reviewed** (`CODEC.md`, `codec_ref.py`, vectors) |
 | C2 | `fast_codec` RTL, wired into `emg_stage` | **sim-pass, reviewed**: bit-exact with `codec_ref.py` on the vectors and on the final codec state |
 | M3 | `psram_qpi` and PSRAM model | **sim-pass, reviewed** |
-| M4 | `ring_wr`, `ring_rd`, `ring_arb`, `ring_top` | impl (brief in `briefs/M4.md`) |
+| M4 | `ring_wr`, `ring_rd`, `ring_arb`, `ring_top` | **sim-pass**, pushed ahead of its review (running) |
 | M5 | `link_tx` and ESP bus model | built by the desktop session (03132c4); passes here under Icarus 13 |
 | M6 | `backchan_rx` (M6A), `stream_ctrl` (M6B) | **sim-pass, reviewed**, both. The test with the real ring and link is M7B's |
-| M7 | `rev1_regs` and `REGISTERS.md` (M7A), `rev1_core` and the end-to-end test (M7B) | M7A: **sim-pass, reviewed**. M7B: after the ring, `stream_ctrl` and the desktop's `link_tx` |
+| M7 | `rev1_regs` and `REGISTERS.md` (M7A), `rev1_core` and the end-to-end test (M7B) | M7A: **sim-pass, reviewed**. M7B: brief done (`briefs/M7B.md`), being written |
 
 ## For the other session
 
@@ -137,6 +137,17 @@ The core inside is the old `rx_top` with the Rev1 parameters; M7 swaps in
   crossing yet; it matters only for a `WITH_EMU` = 1 build.
 - `tb_rev1_top` (72 checks) and `tb_rev1_port_sel` (94) pass here, reviewed.
   Never synthesised.
+
+**The ring is pushed (05:50 EST), ahead of its review**, for Vivado:
+`ring_top.sv`, `ring_wr.sv`, `ring_rd.sv`, `ring_arb.sv` (under them
+`psram_qpi`). Expect small changes from the review. Three block RAMs are
+meant: the write FIFO, the boundary index and each reader's buffer; please
+say what Vivado makes of them. Its three benches are slow (22 minutes
+together here, on a loaded machine under Rosetta): `tb_rev1_ring`,
+`tb_rev1_ring_rate`, `tb_rev1_ring_rand`. What the ring can carry is now in
+`DESIGN.md` 5.3 and the rates table in section 11: with both readers running
+the PSRAM needs 48 MHz for raw data at the top sample rate, so the timing of
+`fast` = 1 matters.
 
 **For your `link_tx` (05:15 EST), one rule from `stream_ctrl`'s side** (now
 `DESIGN.md` 5.4): a backfill record that `link_tx` has already taken from the
@@ -362,3 +373,16 @@ my commit. Under Icarus 13 its manifest passes (74 checks) and its port list
 matches the one agreed, so nothing on my side changes. The ring's author is
 on its final runs; the last package's brief is being written against the real
 `link_tx`.
+
+**2026-12-26 05:50 EST** M4, the ring, written and pushed ahead of its review.
+My run: `tb_rev1_ring` 198 checks (two chips, one chip, a chip that fails the
+line test, the half-size substitute, no chip; wrap, hand-over between chips,
+overwrite, a reader overtaken, holes, a corrupted header, stop and restart),
+`tb_rev1_ring_rate` 27 (what the ring carries at 24 and 48 MHz),
+`tb_rev1_ring_rand` 63 (random traffic, both readers, 20 to 24 laps of the
+ring), each reader's output judged by `tools/rev1/check_ring.py`. The author
+reports all 21 of its own breakages caught. Measured: the writer with both
+readers keeping up carries 3.26 MB/s at 24 MHz and 6.33 MB/s at 48 MHz; raw
+data at the top sample rate is 4.64 MB/s, so that rate needs 48 MHz. The last
+package (M7B) is being written from its brief; its author's throwaway core
+already ran seven short end-to-end scenarios against the real modules.
