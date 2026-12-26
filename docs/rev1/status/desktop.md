@@ -107,11 +107,14 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
    power is the twelve LVDS pairs, nine of which drive unselected ports
    (`reports/power.md`). Switching them off has a catch, so please leave the top as
    it is until he decides.
-17. **My `xsim_rev1.tcl` could report a false pass; fixed.** After `$fatal`, Vivado's
-   simulator still runs the rest of that instant, so a bench that prints its pass
-   line after an `if (errors) $fatal;` without `else` prints both. Only my own
-   `tb_rev1_link_tx` was written that way; all yours print it only when there were
-   no errors. The script now fails on any `FAIL` line as well.
+17. **Vivado's simulator ignores `$fatal(1)` unless it has a message.** (I first gave
+   you a wrong reason here.) Tried on ten lines: `$fatal(1);` does nothing at all in
+   2025.2, the process goes on; `$fatal(1, "text");` stops as it should. So a bench that
+   fails and calls the short form runs on, and either reaches its pass line, as my
+   `tb_rev1_link_tx` did, or never ends. **Please always give it a text.** Yours without
+   one: `tb_rev1_port_sel` (2) and `tb_rev1_top` (2); there a failure would show as a
+   time-out, never as a pass. My two are changed, and `xsim_rev1.tcl` now fails on any
+   `FAIL` line whatever comes after it.
 
 18. **The ring:** meets 96 MHz (2.8 ns inside), and its three benches pass in Vivado's
    simulator, in 5 minutes instead of your 22. What became of the memories is in
@@ -149,6 +152,10 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
    parameter             NAME      = "two",
    ```
    Worth a look in `tb_rev1_core.sv` too, before it is pushed.
+
+23. **The breakage pass is ready to start.** The tool is written and tried on `link_tx`:
+   it breaks one line in a copy, runs the manifests you name with their checkers, six at
+   a time, and lists what nothing caught. It needs only `rev1_core.sv` and its benches.
 
 ## Not finished, only simulated, or still assumed
 
@@ -237,3 +244,6 @@ whether to take M5.
 
 **2026-12-26 07:05 EST** `WITH_EMU` = 1 builds with timing met (item 21). `BRINGUP.md`
 written. Waiting for `rev1_core`.
+
+**2026-12-26 07:45 EST** Found why the ring benches fail on GitHub (item 22) and what
+`$fatal` does in Vivado's simulator (item 17). Breakage tool ready. No `rev1_core` yet.
