@@ -16,7 +16,7 @@
 
 module tb_rev1_ring_rate;
 
-    localparam int EXPECTED_CHECKS = 27;
+    localparam int EXPECTED_CHECKS = 28;
 
     reg clk = 1'b0;
     always #5.208 clk = !clk;

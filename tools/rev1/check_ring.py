@@ -23,6 +23,7 @@ import record  # noqa: E402
 
 M32 = 0xFFFFFFFF
 LONGEST = 284
+SEARCH_SLACK = 64       # bytes the writer may be granted while a reader searches
 
 
 def sdiff(a, b):
@@ -124,6 +125,16 @@ def check_skip(session, read, skip, cfg, errors, who):
     lands = to in by_off or to in ends or (not read.follow and to == read.to)
     if not lands and not (from_bad and 0 < sdiff(to, begin) <= LONGEST):
         errors.append(name + " does not land on a record")
+
+    # An overtaken reader lands 2*guard away from the writer. A jump to the
+    # first record or to the end of the range is not a search. A hole granted
+    # during the search moves head by the hole's length.
+    clamped = not read.follow and to == read.to
+    if ((head - begin) & M32) > size - guard and not (from_bad or clamped or to == first):
+        hole = sum(n for off, n in session.drops.items()
+                   if sdiff(off, to) >= 0 and sdiff(head, off) > 0)
+        if sdiff(head, to) - hole > size - 2 * guard + SEARCH_SLACK:
+            errors.append(name + " lands too close to the writer")
 
     if not from_bad and ((head - begin) & M32) <= size - 2 * guard:
         block_end = (((begin >> shift) + 1) << shift) & M32
@@ -378,6 +389,8 @@ def selftest():
            + ["DONE a %s 180 %x" % (h, len(short))] + m.ev[8:])
     caught("a skip into the middle of a record", "land",
            ev=line(9, "SKIP b 0 %x 1000 %s" % (o[4] + 4, h)))
+    caught("a skip that lands close to the writer", "too close",
+           ev=line(9, "SKIP b 0 %x 1240 %s" % (o[4], h)))
     caught("a skip past the next block", "later block", b=b"",
            ev=m.ev[:9] + ["SKIP b 0 %x %s %s" % (o[5] + 512, h, h),
                           "DONE b %x %x 0" % (o[5] + 512, o[5] + 512)] + m.ev[11:])

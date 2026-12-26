@@ -4,8 +4,10 @@
 // Six rigs run side by side, one per start-up result: two chips, one chip in
 // either place, a chip with a broken data line, a half-size part, and none.
 // All run the start-up and wrap cases; the rest run on the two-chip rig.
-// The files each rig writes are judged by tools/rev1/check_ring.py, which the
-// manifest runs afterwards.
+// A seventh rig takes the stream offset past 2^31 bytes.
+// The files the first six write are judged by tools/rev1/check_ring.py, which
+// the manifest runs afterwards. The seventh's offsets jump, so its files are
+// not judged.
 // ============================================================================
 
 `timescale 1ns/1ps
@@ -13,7 +15,7 @@
 
 module tb_rev1_ring;
 
-    localparam int EXPECTED_CHECKS = 198;
+    localparam int EXPECTED_CHECKS = 232;
 
     reg clk = 1'b0;
     always #5.208 clk = !clk;
@@ -24,6 +26,8 @@ module tb_rev1_ring;
     ring_rig #(.NAME("bad1"), .STUCK1(1), .SEED(404)) u_bad1 (.clk_in(clk));
     ring_rig #(.NAME("sub1"), .ID0_1(8'h0D), .MEM_AW_1(11), .SEED(505)) u_sub1 (.clk_in(clk));
     ring_rig #(.NAME("none"), .PRESENT0(0), .PRESENT1(0), .SEED(606)) u_none (.clk_in(clk));
+
+    ring_rig #(.NAME("far"), .SEED(707)) u_far (.clk_in(clk));
 
     integer checks = 0;
     integer errors = 0;
@@ -221,8 +225,11 @@ module tb_rev1_ring;
         end
     endtask
 
-    // A start inside the guard: the reader must not read there.
+    // Starts inside the guard with an idle writer: the reader must not read
+    // there, and the search must land 2*GUARD away from the writer. One start
+    // does not show that: the next indexed record is often far enough anyway.
     task c_guard;
+        integer k, skips, near;
         begin
             flow(9000, 4);
             u_two.drain;
@@ -234,6 +241,23 @@ module tb_rev1_ring;
             chk(u_two.n_skip_a == sk + 1 && u_two.sfrom_a === x, "c_guard skips");
             chk(u_two.u_ring.u_wr.wr_head - u_two.sto_a <= 32'd8192 - 32'd512, "c_guard lands");
             chk(u_two.n_out_a > out && u_two.cur_a == u_two.wr_done_off, "c_guard rest");
+
+            skips = 0; near = 0;
+            for (k = 0; k < 40; k = k + 1) begin
+                flow(300, 256);
+                u_two.drain;
+                x = u_two.oldest_within(32'd8192);
+                sk = u_two.n_skip_a;
+                u_two.rd_start(0, x, u_two.wr_done_off, 1'b0);
+                u_two.rd_wait(0);
+                if (u_two.n_skip_a != sk) begin
+                    skips = skips + 1;
+                    if (u_two.u_ring.u_wr.wr_head - u_two.sto_a > 32'd8192 - 32'd512)
+                        near = near + 1;
+                end
+            end
+            chk(skips >= 20, "c_guard many skips");
+            chk(near == 0, "c_guard all land clear");
         end
     endtask
 
@@ -242,16 +266,17 @@ module tb_rev1_ring;
         begin
             u_two.drain;
             lost = u_two.lost_a; out = u_two.n_out_a;
+            base = u_two.off_next;
             reading = 1'b1;
             fork
                 begin
                     while (reading) begin
                         u_two.push_rand(256, 0);
-                        repeat (12000) @(negedge clk);
+                        repeat (2500) @(negedge clk);
                     end
                 end
                 begin
-                    for (k = 0; k < 20; k = k + 1) begin
+                    for (k = 0; k < 100; k = k + 1) begin
                         repeat ({$random(u_two.seed_g)} % 8000) @(negedge clk);
                         @(negedge clk);
                         u_two.rd_start(0, u_two.oldest_off, u_two.oldest_off + 4, 1'b0);
@@ -261,7 +286,8 @@ module tb_rev1_ring;
                 end
             join
             chk(u_two.lost_a == lost, "c_oldest no loss");
-            chk(u_two.n_out_a == out + 20, "c_oldest twenty records");
+            chk(u_two.n_out_a == out + 100, "c_oldest every record");
+            chk(u_two.off_next - base >= 2 * 8192, "c_oldest two laps");
         end
     endtask
 
@@ -301,10 +327,16 @@ module tb_rev1_ring;
         end
     endtask
 
+    // clocks reader A spends checking a whole loaded record at offset post_at
+    reg [31:0] post_at = 32'hFFFF_FFFF;
+    integer    n_post = 0;
+    always @(posedge clk)
+        if (u_two.u_ring.u_rda.state == 4'd4 && u_two.cur_a === post_at) n_post = n_post + 1;
+
     // one damaged record in a group of five
     task bad_case(input integer kind);
         reg [31:0] first;
-        integer    k, plen;
+        integer    k, plen, n0;
         begin
             u_two.drain;
             first = u_two.off_next;
@@ -330,8 +362,10 @@ module tb_rev1_ring;
             endcase
             $fwrite(u_two.fe, "BAD %0h\n", tgt);
             lost = u_two.lost_a; out = u_two.n_out_a;
+            post_at = tgt; n0 = n_post;
             u_two.rd_start(0, first, u_two.wr_done_off, 1'b0);
             u_two.rd_wait(0);
+            if (kind == 2) chk(n_post == n0, "c_bad 257 left at the header");
             chk(u_two.lost_a != lost && u_two.n_out_a <= out + 4 &&
                 u_two.cur_a == u_two.wr_done_off, "c_bad record left out");
             if (kind == 5 || kind == 6)
@@ -375,6 +409,12 @@ module tb_rev1_ring;
             u_two.rd_start(0, o3 + 4, o3 + 8, 1'b0);
             u_two.rd_wait(0);
             chk(u_two.lost_a == lost + 4 && u_two.cur_a == o3 + 8, "c_range jump stops at to");
+            // fewer than 28 bytes are left: no read may be asked (m_done)
+            lost = u_two.lost_a; out = u_two.n_out_a;
+            u_two.rd_start(0, u_two.wr_done_off - 4, u_two.wr_done_off, 1'b0);
+            u_two.rd_wait(0);
+            chk(u_two.lost_a == lost + 4 && u_two.n_out_a == out &&
+                u_two.cur_a == u_two.wr_done_off, "c_range last bytes");
         end
     endtask
 
@@ -479,6 +519,7 @@ module tb_rev1_ring;
     endtask
 
     task c_ovr;
+        integer k, valid;
         begin
             u_two.drain;
             u_two.chips_ovr = 2'b01;
@@ -513,6 +554,49 @@ module tb_rev1_ring;
             u_two.stopped = 1'b1;
             to_chips(2'b11);
             push_and_read("c_ovr back");
+
+            // stopped falls while the ring is being emptied: the chips asked
+            // for when it began are still taken
+            u_two.chips_ovr = 2'b01;
+            u_two.chips_ovr_en = 1'b1;
+            while (u_two.ring_ready !== 1'b0) @(negedge clk);
+            u_two.stopped = 1'b0;
+            while (u_two.ring_ready !== 1'b1) @(negedge clk);
+            chk(u_two.ring_chips == 2'b01, "c_ovr choice kept");
+            push_and_read("c_ovr choice reads");
+
+            // the index is emptied, and the first record of the new filling
+            // gets an entry although the record before it shares its block
+            u_two.push(8'd4, 4, 0);
+            if ((u_two.off_next - 32'd32) >> 9 != u_two.off_next >> 9) u_two.push(8'd4, 4, 0);
+            u_two.drain;
+            u_two.stopped = 1'b1;
+            u_two.chips_ovr = 2'b11;
+            to_chips(2'b11);
+            valid = 0;
+            for (k = 0; k < 16; k = k + 1)
+                if (u_two.u_ring.u_wr.g_ix[0].u_ix.mem[k][30] !== 1'b0) valid = valid + 1;
+            chk(valid == 0, "c_ovr index emptied");
+            push_and_read("c_ovr index reads");
+            // x: the first of those records
+            out = u_two.n_out_a;
+            chk(u_two.u_ring.u_wr.g_ix[0].u_ix.mem[x[12:9]] === {1'b1, x[31:2]},
+                "c_ovr first record indexed");
+
+            // the override comes while a record is still coming in
+            fork
+                u_two.push(8'd0, 256, 3);
+                begin
+                    repeat (60) @(negedge clk);
+                    u_two.chips_ovr = 2'b01;
+                end
+            join
+            to_chips(2'b01);
+            chk(!u_two.u_ring.wr_any && u_two.oldest_off == u_two.wr_done_off,
+                "c_ovr record coming in");
+            push_and_read("c_ovr after it");
+            u_two.chips_ovr_en = 1'b0;
+            to_chips(2'b11);
         end
     endtask
 
@@ -634,6 +718,33 @@ module tb_rev1_ring;
         end
     endtask
 
+    // The stream runs on past 2^31 bytes: first_off has to be given up after
+    // one lap, or every start would jump back to it.
+    task c_far;
+        integer   k, n0, s0;
+        reg [31:0] from;
+        begin
+            u_far.start_up(32'd0);
+            u_far.wait_ready;
+            u_far.fast = 1'b1;
+            for (k = 0; k < 4; k = k + 1) begin
+                if (k > 0) u_far.off_next = u_far.off_next + 32'h5000_0000;
+                from = u_far.off_next;
+                while (u_far.off_next - from < 9000) begin
+                    u_far.wait_room(284);
+                    u_far.push_rand(256, 0);
+                end
+                u_far.drain;
+                if (k == 0) chk(u_far.u_ring.first_vld === 1'b0, "c_far first_off given up");
+                n0 = u_far.n_out_a; s0 = u_far.n_skip_a;
+                u_far.rd_start(0, u_far.oldest_off, u_far.wr_done_off, 1'b0);
+                u_far.rd_wait(0);
+                chk(u_far.n_skip_a == s0 && u_far.n_out_a > n0 + 10, "c_far read back");
+            end
+            u_far.finish_rig;
+        end
+    endtask
+
     task run_two;
         integer k;
         begin
@@ -664,6 +775,7 @@ module tb_rev1_ring;
     initial begin
         fork
             run_two;
+            c_far;
             begin
                 u_one0.c_cfg_early(2'b01, 1'b0, 5'd12, 2'b00);
                 u_one0.c_wrap(4);
@@ -697,9 +809,9 @@ module tb_rev1_ring;
             end
         join
         checks = checks + u_two.checks + u_one0.checks + u_one1.checks + u_bad1.checks
-                 + u_sub1.checks + u_none.checks;
+                 + u_sub1.checks + u_none.checks + u_far.checks;
         errors = errors + u_two.errors + u_one0.errors + u_one1.errors + u_bad1.errors
-                 + u_sub1.errors + u_none.errors;
+                 + u_sub1.errors + u_none.errors + u_far.errors;
         $display("checks %0d, errors %0d (at %0.1f ms)", checks, errors, $realtime / 1.0e6);
         if (errors != 0 || checks != EXPECTED_CHECKS)
             $fatal(1, "tb_rev1_ring FAILED: %0d errors, %0d checks of %0d",

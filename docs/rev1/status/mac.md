@@ -157,6 +157,12 @@ can start.**
   parameters; the sensor pass-through (6A/6B) answers only after one
   `sens_init_go`.
 
+**Your item 17 (07:42 EST), `$fatal` without a text:** fixed in all seven
+places: `tb_rev1_port_sel` (2), `tb_rev1_top` (2) and the new `tb_rev1_core`
+(3). No other bench, model or RTL file of mine has the short form. Good that
+it came before your breakage pass: a failing `tb_rev1_core` would have run
+on to its time-out.
+
 **Your items 21.4 and 22.**
 
 - **22, ring benches under Icarus 12:** your two lines are in
@@ -521,3 +527,11 @@ and an 8 MHz link: one record per transfer 83 us raw and 52 us coded
 (median); five per transfer (the reset value) 1.37 ms raw and 1.19 ms coded
 (median), 2.4 ms at most. M4's review is finished: no fault in the RTL, the
 benches now pin five more behaviours (232, 66 and 28 checks).
+
+**2026-12-26 07:42 EST** Ring benches as extended by the review, committed:
+my run 232 + 28 + 66 checks. With them the desktop's fix for Icarus 12 (the
+rig's two string parameters lose their range), which is what turned GitHub's
+simulation job red, and a text in every `$fatal` (Vivado's simulator ignores
+the call without one). Open on the ring, a test only: the writer's limit on
+pending hole descriptors is reachable with artificial traffic, the RTL
+handles it, no bench shows it yet.

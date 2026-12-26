@@ -808,7 +808,7 @@ module tb_rev1_core #(
             $finish;
         end else begin
             $display("errors = %0d, checks = %0d of %0d", errors, checks, EXPECTED_CHECKS);
-            $fatal(1);
+            $fatal(1, "checks failed");
         end
     end
 
@@ -824,13 +824,13 @@ module tb_rev1_core #(
             for (i = 0; i < 8; i = i + 1)
                 c = c[15] ? {c[14:0], 1'b0} ^ 16'h1021 : {c[14:0], 1'b0};
         end
-        if (c !== 16'h236D) begin $display("bench CRC wrong: %04h", c); $fatal(1); end
+        if (c !== 16'h236D) begin $display("bench CRC wrong: %04h", c); $fatal(1, "bench CRC wrong"); end
     end
 
     initial begin
         #80_000_000;
         $display("TIMEOUT at %0t", $time);
-        $fatal(1);
+        $fatal(1, "timeout");
     end
 
 endmodule

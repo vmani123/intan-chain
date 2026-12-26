@@ -1038,7 +1038,7 @@ module tb_rev1_top;
             $finish;
         end else begin
             $display("errors = %0d, checks = %0d of %0d", errors, checks, EXPECTED_CHECKS);
-            $fatal(1);
+            $fatal(1, "checks failed");
         end
     end
 
@@ -1046,7 +1046,7 @@ module tb_rev1_top;
         #90_000_000;
         if ($test$plusargs("scan")) #100_000_000;      // the scan is a manual aid
         $display("TIMEOUT");
-        $fatal(1);
+        $fatal(1, "timeout");
     end
 
 endmodule

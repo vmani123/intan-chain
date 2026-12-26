@@ -16,7 +16,7 @@ module tb_rev1_ring_rand #(
     parameter int SEED = 1
 );
 
-    localparam int EXPECTED_CHECKS = 63;
+    localparam int EXPECTED_CHECKS = 66;
 
     reg clk = 1'b0;
     always #5.208 clk = !clk;

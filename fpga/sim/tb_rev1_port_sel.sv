@@ -283,14 +283,14 @@ module tb_rev1_port_sel;
             $finish;
         end else begin
             $display("errors = %0d, checks = %0d of %0d", errors, checks, EXPECTED_CHECKS);
-            $fatal(1);
+            $fatal(1, "checks failed");
         end
     end
 
     initial begin
         #5_000_000;
         $display("TIMEOUT");
-        $fatal(1);
+        $fatal(1, "timeout");
     end
 
 endmodule

@@ -20,8 +20,10 @@
 `default_nettype none
 
 module ring_rig #(
-    parameter [8*24-1:0] TB        = "tb_rev1_ring",
-    parameter [8*8-1:0]  NAME      = "two",
+    // No range on these two: Icarus 12 loses the text of a string given to a
+    // parameter that has one, and the files then get no name.
+    parameter            TB        = "tb_rev1_ring",
+    parameter            NAME      = "two",
     parameter int        CHIP_AW   = 12,
     parameter int        IDX_SHIFT = 9,
     parameter int        GUARD     = 256,
@@ -307,7 +309,8 @@ module ring_rig #(
 
     // ---- monitors and logging --------------------------------------------------------
     integer v_req = 0, v_page = 0, v_done = 0, v_prio = 0, v_stream = 0,
-            v_drop = 0, v_head = 0, v_order = 0, v_commit = 0;
+            v_drop = 0, v_head = 0, v_order = 0, v_commit = 0, v_oldest = 0;
+    integer old_cnt = 0;               // clocks oldest_off has been in the guard
 
     integer n_in = 0, n_a = 0, n_b = 0;
     integer n_drop = 0, n_skip_a = 0, n_skip_b = 0, n_out_a = 0, n_out_b = 0;
@@ -371,7 +374,7 @@ module ring_rig #(
             ready_q = 0; req_q = 0; gnt_q = 0; open_q = 0; bdone_q = 0; any_q = 0;
             head_chk = 0; sop_q = 0; held = 0; any_cnt = 0; acc_end = 0;
             done_off_q = 0; sv_a = 0; sv_b = 0; ix_a = 0; ix_b = 0; creq_q = 0;
-            st_a_q = 0; st_b_q = 0;
+            st_a_q = 0; st_b_q = 0; old_cnt = 0;
         end else begin
             // a new filling
             if (ring_ready && !ready_q)
@@ -535,6 +538,16 @@ module ring_rig #(
             end
             done_off_q = wr_done_off;
             oldest_q   = oldest_off;
+
+            // m_oldest: oldest_off does not stay inside the guard. The tracker's
+            // search is allowed 300 clocks. With nothing newer than oldest_off
+            // to give (a long hole), it cannot move.
+            if (ring_ready && u_ring.wr_any && oldest_off !== wr_done_off &&
+                u_ring.u_wr.wr_head - oldest_off > (32'd1 << ring_bytes_log2) - GUARD)
+                old_cnt = old_cnt + 1;
+            else
+                old_cnt = 0;
+            if (old_cnt == 300) begin say("m_oldest", v_oldest); v_oldest = v_oldest + 1; end
         end
     end
 
@@ -668,6 +681,7 @@ module ring_rig #(
             chk(v_head == 0, "m_head");
             chk(v_order == 0, "m_order");
             chk(v_commit == 0, "m_commit");
+            chk(v_oldest == 0, "m_oldest");
             chk(u_m0.err_total() == 0 && u_m1.err_total() == 0, "m_model");
             @(negedge clk);
             stopped_clock = 1'b1;
