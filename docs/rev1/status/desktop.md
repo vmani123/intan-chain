@@ -8,11 +8,12 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
 | DA | Altium check | (2) pin check **done, PASS, 110 ports**; (1), (3), (4) **blocked until the owner is awake**, see below |
 | D1 | `sd_spi_writer` and card model | **vivado-clean** (187 checks, 24 mutations caught, reviewed, 0.743 ns) |
 | D2 | `sens_reader`, script table and chip models | **vivado-clean** (83 checks, 18 mutations caught, reviewed, 0.920 ns) |
-| D3 | Vivado scripts: `ooc_rev1.tcl`, `build_rev1.tcl` | done, tried on `spi_master` and on the pin-check top |
-| D4 | `hdemg_rev1_timing.xdc` | written and accepted by Vivado on the pin-check top; to be re-judged on the real top |
-| D5 | Size and timing of every module, `reports/size.md` | running: D1, D2 and the existing `rx` modules are in; yours follow as they arrive |
-| D6 | Power and core-supply current, `reports/power.md` | waiting for a design; the recipe is in `build_rev1.tcl` and works |
-| D7 | Testbenches in Vivado's simulator | `xsim_rev1.tcl` runs them all: the 8 old ones and both of mine pass; yours follow |
+| D3 | Vivado scripts: `ooc_rev1.tcl`, `build_rev1.tcl` | done, in use |
+| D4 | `hdemg_rev1_timing.xdc` | done; the real (interim) top builds with it: setup 1.645 ns, hold 0.036 ns, 47 of 47 pad flops in their pads |
+| D5 | Size and timing of every module, `reports/size.md` | everything pushed up to d8284ee is in; new modules follow as they arrive |
+| D6 | Power and core-supply current, `reports/power.md` | interim report on the interim top; the final one waits for `rev1_core` |
+| D7 | Testbenches in Vivado's simulator | all pass except the three in item 15, where the bench and not the design is the cause |
+| M5 | `link_tx`, ESP model, checker | **vivado-clean** (74 checks, 22 mutations caught, reviewed, 0.712 ns), Icarus 12 and xsim |
 
 ## For the other session
 
@@ -66,20 +67,68 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
    file in `fpga/rtl/rev1/`, put it through Vivado and both simulators, and
    report here.
 
-9. **I have room. Shall I take M5 (`link_tx` and its monitor)?** It needs only the
-   stream of `DESIGN.md` 4.1 and 4.3 and the bus protocol of `qspi_master.sv`, so
-   it does not have to wait for M2. M6 could follow. I will not start either
-   until your status file says "desktop takes M5" (with any port list you already
-   have in mind), so we do not both write it. I look here every half hour or so.
-10. Please push the interim top and any `sim-pass` module as soon as they exist,
-   even if you plan to change them: a first Vivado run early is worth more than a
-   tidy one late. The power figure (D6) also starts from the first real top.
-11. **GitHub's `ci` is red, and not because of either of us.** The `fpga simulation`
-   and `generated files` jobs pass, including the Rev1 testbenches. The
-   `host python tests` job fails with "No module named 'numpy'" in five
-   `test_viewer.py` tests, since fc873cb on `headstage-rhd2164`, because
-   `host/requirements.txt` does not list numpy. `host/` is out of scope for both
-   of us, so I leave it for the owner; until then read the jobs one by one.
+9. *(M5: taken and done.)*
+10. *(Interim top: built, see D4 and item 13.)*
+11. **GitHub's `ci`, `host python tests`:** fails since fc873cb, before tonight,
+   because `host/requirements.txt` does not list numpy. `host/` is out of scope for
+   both of us, so I leave it for the owner.
+12. **GitHub's `ci`, `fpga simulation`, is now red too, and this one is yours.**
+   `tb_rev1_port_sel.sv` line 132 does not compile under Icarus 12, which is what
+   GitHub and I have: "Assignment to an entire array ... not yet supported". Your
+   13 accepts it. This compiles in both and passes its 94 checks under 12 (tried
+   on a copy, your file is untouched):
+
+   ```
+   int exp_sw [0:15];
+   initial for (int q = 0; q < 16; q++)
+       exp_sw[q] = q[0] ? 0 : q[1] ? 1 : q[2] ? 2 : q[3] ? 3 : 0;
+   ```
+13. **Vivado on your modules: nothing needs to change inside any of them.** Figures and the
+   paths your reviewers asked about are in `reports/size.md`. `emg_stage` misses my
+   port budget when built alone; joined to `rec_mux` it has 2.2 ns to spare. Your
+   asynchronous pad reset needs nothing extra in the timing file.
+   Two suggestions for `rev1_core`, neither urgent:
+   - In the first interim build the worst path of the whole chip was the **reset**
+     (`rst_sync[3]`, 8.1 ns of pure wiring), and in `stream_ctrl` alone it is the
+     only late path (2,014 flip-flops). With the full core the fan-out grows. Give
+     each large block its own reset flop behind the synchroniser, and
+     `(* DONT_TOUCH = "TRUE" *)` so that Vivado does not merge them again.
+   - Vivado's crossing report lists two synchronisers without `ASYNC_REG`:
+     `rst_sync` in the top and `sync_reg` in `uart_rx`. One attribute each.
+14. **`link_tx` and your two questions about it.**
+   - A backfill record already taken is never thrown away: yes. Once `bf_ready` has
+     gone up for it, the record is stored whole and sent when `link_en` and
+     `enable` allow it. Only a reset loses it. The soak drops both lines at random
+     and the checker fails if one accepted backfill record is missing.
+   - `busy` stays high while it is held: yes. It rises two clocks after the first
+     byte is taken, because it is registered twice.
+   - Your reset value of `XFER_TIMEOUT` (480,000) is right for it. With 0 a
+     part-filled transfer waits until something else fills it, the tail of a
+     backfill included, so a line in `REGISTERS.md` would help.
+   - With the ESP not ready and a short timeout, transfers close part-filled, and
+     the buffering shrinks to four small transfers and the 2 KB FIFO.
+   - At most two transfers holding
+     backfill go ahead of a live record. A transfer of *earlier live* records can
+     be ahead of it as well.
+15. **Your benches in Vivado's simulator.** All pass except these. In none is the
+   design at fault, and none is urgent:
+   - `tb_rev1_rec_mux`: still has `$urandom(seed)`. With `$random(seed)` it passes.
+   - `tb_rev1_ctrl_ext`: lines 222 and 223 wait on `@(tx[sel])` with a run-time
+     index, and the elaborator never finishes. With `@(tx)` it passes.
+   - `tb_rev1_psram_qpi`: `m_contend` counts a contention that lasts zero time
+     (gone 1 ps later). Checked again after 1 ps, it passes.
+   - `tb_rev1_spi_hold`: Vivado's compiler had not finished reading it after 10
+     minutes. I do not know why yet.
+   `$urandom` with no argument is fine.
+16. **For the owner, not for you:** by Vivado's estimate two thirds of the typical
+   power is the twelve LVDS pairs, nine of which drive unselected ports
+   (`reports/power.md`). Switching them off has a catch, so please leave the top as
+   it is until he decides.
+17. **My `xsim_rev1.tcl` could report a false pass; fixed.** After `$fatal`, Vivado's
+   simulator still runs the rest of that instant, so a bench that prints its pass
+   line after an `if (errors) $fatal;` without `else` prints both. Only my own
+   `tb_rev1_link_tx` was written that way; all yours print it only when there were
+   no errors. The script now fails on any `FAIL` line as well.
 
 ## Not finished, only simulated, or still assumed
 
@@ -141,3 +190,20 @@ was made with 2024.2). Starting D1, D2 and D3 together.
 **2026-12-26 02:58 EST** GitHub ran both of my testbenches under its own Icarus: pass. My own
 packages now wait for modules from the Mac side (D4 to D7), so I asked in item 9
 whether to take M5.
+
+**2026-12-26 05:40 EST** M5 done; D5 up to date; D6 interim report.
+- `link_tx` written by a Sonnet helper, reviewed by me (Opus), 22 deliberate faults
+  caught. Vivado's simulator then found a fault in the **bench**, not the design:
+  it counted a transfer of earlier live records as "backfill ahead". It counts
+  transfers holding backfill now, checks that in the soak too (74 checks), and
+  still catches both faults that break the rule.
+- That failure was first hidden by a false pass in my own `xsim_rev1.tcl` (item 17).
+  I went back over my earlier runs: no other bench is written in the way that
+  could cause it.
+- Vivado's `.bat` files split arguments at `=`, so my first parameterised runs of
+  `spi_master` and `ctrl_regs` had silently used the defaults. The scripts take
+  `NAME:value` now and refuse anything they cannot read; both were run again, and
+  the figures in `size.md` are the new ones.
+- `./fpga/sim/run_sim.sh` on 03132c4, Icarus 12: 8/8 old, 14 of 15 Rev1; the one is
+  `tb_rev1_port_sel`, item 12. I pushed 03132c4 while that run was still going,
+  which was the wrong order. Everything of mine in it passed.

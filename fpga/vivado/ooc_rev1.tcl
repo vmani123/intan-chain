@@ -7,10 +7,10 @@
 # Takes one module on its own ("out of context": no pins, no pad buffers),
 # synthesises, places and routes it on the board's part, and prints one line
 #
-#   OOC <module> lut=.. lutram=.. ff=.. bram36=.. dsp=.. wns=.. whs=.. RESULT
+#   OOC <module> lut=.. lutram=.. ff=.. bram36=.. dsp=.. wns=.. reg2reg=.. thru=.. whs=.. RESULT
 #
 # which is a row of docs/rev1/reports/size.md. RESULT is PASS only if there is
-# no latch, no critical warning, no failing path, and no unclocked register.
+# no latch, no critical warning and no failing path at a flop.
 #
 # WHAT THE NUMBER MEANS
 #   The clock is 96 MHz with the clock network's uncertainty but no board. A
@@ -18,6 +18,10 @@
 #   period, because in the real design the other half belongs to the module on
 #   the far side. So a pass here says "leaves its neighbours half a period",
 #   which is stricter than the final build and is the point of doing it early.
+#   wns is the worst of all paths that touch a flop, reg2reg the worst inside.
+#   thru is the worst path from a port straight to a port. Two halves leave it
+#   nothing, so it is nearly always negative and only tells you where to look
+#   once the neighbours are connected; it does not decide the result.
 #
 #   A module with no clk port (pure logic, such as crc32_byte) has nothing to
 #   time here: only its size is reported, with "comb" for the slack.
@@ -28,7 +32,8 @@
 #   every other module from being checked, so files are first tried one by one
 #   and a broken one is left out and named in the output.
 #
-# Reports: fpga/vivado/build/ooc/<module>/
+# Reports: fpga/vivado/build/ooc/<module>/, with the worst paths by kind in
+# in2reg.rpt, reg2reg.rpt, reg2out.rpt and thru.rpt
 # ============================================================================
 
 # A colon, not an equals sign: vivado.bat on Windows splits an argument at "=",
@@ -133,7 +138,28 @@ if {!$clocked} {
     puts "OOC $top [join $gens ,] lut=$lut lutram=$lutram ff=$ff bram36=$bram dsp=$dsp wns=comb reg2reg=comb whs=comb latches=$latches critical=$crit $result"
     exit [expr {$result ne "PASS"}]
 }
-set wns [get_property SLACK [get_timing_paths -quiet -delay_type max]]
+# Worst path that starts or ends at a flop. A path straight from a port to a port
+# has no time left for any logic when each side may take half the period, so it
+# cannot be judged here; it is printed as thru= and does not decide the result.
+proc slack {args} {
+    set p [get_timing_paths -quiet -delay_type max {*}$args]
+    return [expr {[llength $p] ? [get_property SLACK [lindex $p 0]] : ""}]
+}
+set in  [get_ports -quiet -filter {DIRECTION == IN && NAME != clk}]
+set o   [get_ports -quiet -filter {DIRECTION == OUT}]
+set wns ""
+foreach sl [list [slack -to [all_registers]] [slack -from [all_registers]]] {
+    if {$sl ne "" && ($wns eq "" || $sl < $wns)} { set wns $sl }
+}
+set thru none
+if {[llength $in] && [llength $o]} {
+    set sl [slack -from $in -to $o]
+    if {$sl ne ""} { set thru $sl }
+    report_timing -quiet -delay_type max -max_paths 10 -from $in -to $o -file [file join $out thru.rpt]
+}
+report_timing -quiet -delay_type max -max_paths 5 -from [all_registers] -to [all_registers] -file [file join $out reg2reg.rpt]
+if {[llength $in]} { report_timing -quiet -delay_type max -max_paths 10 -from $in -to [all_registers] -file [file join $out in2reg.rpt] }
+if {[llength $o]}  { report_timing -quiet -delay_type max -max_paths 10 -from [all_registers] -to $o -file [file join $out reg2out.rpt] }
 set whs [get_property SLACK [get_timing_paths -quiet -delay_type min]]
 # The same, flop to flop only: what the module itself costs.
 set reg [get_property SLACK [get_timing_paths -quiet -delay_type max -from [all_registers] -to [all_registers]]]
@@ -148,5 +174,5 @@ if {$whs ne "" && $whs < 0 && $reg ne ""} {
     if {$hreg ne "" && $hreg < 0} { set result FAIL }
     set whs $hreg
 }
-puts "OOC $top [join $gens ,] lut=$lut lutram=$lutram ff=$ff bram36=$bram dsp=$dsp wns=$wns reg2reg=$reg whs=$whs latches=$latches critical=$crit $result"
+puts "OOC $top [join $gens ,] lut=$lut lutram=$lutram ff=$ff bram36=$bram dsp=$dsp wns=$wns reg2reg=$reg thru=$thru whs=$whs latches=$latches critical=$crit $result"
 if {$result ne "PASS"} { exit 1 }
