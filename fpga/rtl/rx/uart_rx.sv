@@ -27,6 +27,7 @@ module uart_rx #(
     localparam logic [1:0] S_IDLE = 2'd0, S_START = 2'd1,
                            S_DATA = 2'd2, S_STOP  = 2'd3;
 
+    (* ASYNC_REG = "TRUE" *)   // keeps the two flops together and marks the crossing for Vivado
     logic [1:0]       sync;   // 2FF synchroniser: rx crosses into clk domain
     logic [1:0]       state;
     logic [CNT_W-1:0] cnt;
