@@ -37,6 +37,11 @@ set_false_path -from [get_ports {sd_cd_n imu_int1 mag_int}]
 # ----------------------------------------------------------------------------
 set_false_path -to [get_ports {led[*] uart_tx imu_sync}]
 
+# The card is used in one-line mode: these inputs are not read, and data lines 0
+# to 2 are never driven.
+set_false_path -from [get_ports {sd_cmd sd_dat[3] sd_dat[2] sd_dat[1]}]
+set_false_path -to   [get_ports {sd_dat[2] sd_dat[1] sd_dat[0]}]
+
 # ----------------------------------------------------------------------------
 # 3. Bus inputs, sampled in the pad at a moment the design chooses. 8 ns of
 #    the 10.4 ns clock is far more than a pad flip-flop needs (about 2 ns) and

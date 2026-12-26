@@ -66,13 +66,49 @@ What the reviewers asked to have looked at:
 
 ## The whole board
 
-`fpga/vivado/build_rev1.tcl` on `hdemg_rev1_top` (`WITH_EMU` 0). The core inside
-is still the old `rx_top`, not `rev1_core`.
+`fpga/vivado/build_rev1.tcl` on `hdemg_rev1_top` (`WITH_EMU` 0 unless noted).
 
 | Commit | LUT | FF | BRAM | Setup ns | Hold ns | Pad flops | Result |
 |---|---|---|---|---|---|---|---|
-| 955e636, first interim top | 2,595 | 4,143 | 2 | 1.356 | | | pass, bitstream written |
-| 58b46cf, reviewed interim top | 2,595 (8.0 %) | 4,194 | 2 | 1.645 | 0.036 | 47 of 47 in their pads | pass, bitstream written |
+| **3d3010a, the final top with `rev1_core`** | **10,060 (31 %)** | **11,738 (18 %)** | **10.5 (14 %)** | **1.592** | 0.017 | 47 of 47 in their pads | **pass, bitstream written** |
+| 58b46cf, interim core | 2,595 (8 %) | 4,194 (6 %) | 2 | 1.645 | 0.036 | 47 of 47 | pass |
+| fbf6670, interim core, `WITH_EMU` 1 | 2,991 (9 %) | 4,841 (7 %) | 18 | 0.697 (at 192 MHz) | 0.036 | 47 of 47 | pass |
+
+One DSP block is used, in `stream_ctrl`. No latch, no register without a clock, no
+critical warning.
+
+**`rev1_core` alone:** 9,960 LUTs, 11,639 flip-flops, 10.5 block RAMs, slack 0.943 ns
+at the ports, 1.354 ns inside, pass. The reset flop per large block works: the reset is
+no longer the problem it was in `stream_ctrl` alone.
+
+The paths with the least room on the board, all near 1.6 to 1.7 ns:
+
+1. the reset flop of `rev1_regs` to its registers (almost all wiring);
+2. the block RAM of `emg_stage` through `rec_mux` to its CRC register, seven levels;
+3. `rp` to the drop list inside `ring_wr`, ten levels. Alone in `rev1_core` this one is
+   the worst, so it is what would break first if the clock ever went up.
+
+Where it goes, in the placed board:
+
+| Part | LUT | FF |
+|---|---|---|
+| ring (`ring_top`) | 2,600 | 1,937 |
+| `stream_ctrl` | 1,264 | 1,915 |
+| `ctrl_regs` | 1,154 | 434 |
+| `emg_stage` with the codec | 972 | 757 |
+| `pattern_gen` | 771 | 2,102 |
+| `sd_spi_writer` | 573 | 573 |
+| `sens_reader` | 561 | 573 |
+| `link_tx` | 455 | 588 |
+| `spi_master` | 433 | 520 |
+| `diag_mem` | 379 | 236 |
+| `rec_mux` | 241 | 375 |
+| `rev1_regs` | 230 | 399 |
+| `psram_qpi` | 185 | 234 |
+| `backchan_rx` | 136 | 493 |
+
+`pattern_gen` is the test pattern. It holds more flip-flops than any other part and could
+go if space were ever short. It is not.
 
 ## Existing receiver, for comparison
 

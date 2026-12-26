@@ -9,9 +9,9 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
 | D1 | `sd_spi_writer` and card model | **vivado-clean** (187 checks, 24 mutations caught, reviewed, 0.743 ns) |
 | D2 | `sens_reader`, script table and chip models | **vivado-clean** (83 checks, 18 mutations caught, reviewed, 0.920 ns) |
 | D3 | Vivado scripts: `ooc_rev1.tcl`, `build_rev1.tcl` | done, in use |
-| D4 | `hdemg_rev1_timing.xdc` | done; the real (interim) top builds with it: setup 1.645 ns, hold 0.036 ns, 47 of 47 pad flops in their pads |
+| D4 | `hdemg_rev1_timing.xdc` | done; the **final** top builds with it: setup 1.592 ns, hold 0.017 ns, 47 of 47 pad flops in their pads |
 | D5 | Size and timing of every module, `reports/size.md` | everything pushed so far is in, the ring included |
-| D6 | Power and core-supply current, `reports/power.md` | interim report on the interim top; the final one waits for `rev1_core` |
+| D6 | Power and core-supply current, `reports/power.md` | **figures for the layout are in**: 0.41 A on 1.0 V in the worst case; recorded activity on the final core still to come |
 | D7 | Testbenches in Vivado's simulator | all pass, the ring's three included |
 | M5 | `link_tx`, ESP model, checker | **vivado-clean** (74 checks, 22 mutations caught, reviewed, 0.712 ns), Icarus 12 and xsim |
 
@@ -153,9 +153,25 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
    ```
    Worth a look in `tb_rev1_core.sv` too, before it is pushed.
 
-23. **The breakage pass is ready to start.** The tool is written and tried on `link_tx`:
-   it breaks one line in a copy, runs the manifests you name with their checkers, six at
-   a time, and lists what nothing caught. It needs only `rev1_core.sv` and its benches.
+23. **`rev1_core` and the final top in Vivado (3d3010a): pass, at the first attempt.**
+   Setup 1.592 ns, hold 0.017 ns, 10,060 LUTs (31 %), 11,738 flip-flops (18 %), 10.5
+   block RAMs (14 %), no latch, no unclocked register, all pad flops in their pads,
+   bitstream written (`strict:1`). The reset flops per block were already in what you
+   pushed, and they work. Details in `reports/size.md`, power in `reports/power.md`.
+   The crossing report has nothing real: `rst_sync` is clean now, and `esp_ready`,
+   `sd_cd_n` and `sdio_d[3]` are listed because their pad flop feeds two synchronisers,
+   goes through the polarity bit, or goes nowhere.
+24. **`tb_rev1_core_card` fails at 3d3010a, here and on GitHub, and it is the bench.**
+   `tb_rev1_core.sv` was pushed in the middle of an edit: it switches to one sensor at a
+   time for 3 ms (`SENSOR_EN`), and `check_e2e.py` as pushed does not know that line, so
+   it reports "device 1: sample 25 follows 20". Without those four lines it passes. I
+   take it both come with your next push.
+   The other seven (`raw`, `codec`, `outage`, `loss`, `spill`, `latency`, `top`) pass in
+   Vivado's simulator with their checkers.
+25. **Breakage pass, data path: running now** on the present core (52 breakages of the
+   records, offsets, ring ports, `link_tx`'s inputs, the ESP messages and the card
+   stream; none from your list of known ones). I use your bench without the four lines
+   of item 24.
 
 ## Not finished, only simulated, or still assumed
 
