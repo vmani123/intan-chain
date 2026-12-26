@@ -1,0 +1,791 @@
+// ============================================================================
+// tb_rev1_top.sv -- the Rev1 board top, from the pins.
+// ----------------------------------------------------------------------------
+// hdemg_rev1_top runs whole, with unisim_stubs.sv for the vendor cells. One
+// pair of emulated RHD2164s is "plugged into" port `chip_port`; the MISO pairs
+// of the other three ports carry the complement of the real data, so listening
+// to the wrong port cannot pass. The ESP is qspi_hd_monitor. Every shared pin
+// has a weak pull: a pin that follows it both ways is released, one that reads
+// 0 against a pull-up is driven.
+//
+//  (a) idle pins at time 0, in reset and after it
+//  (b) ID and SPI_DIV registers over the UART
+//  (c) each of the four ports: data, link check, the other three idle
+//  (d) switch: two on, none on, moved while sampling
+//  (e) ESP data lines, esp_ready, QSPI clock
+//  (f) lamps
+//  (g) the reset button during a transfer and a sweep
+//  (h) the always-on monitors
+//  (i) a second board with WITH_EMU = 1
+// ============================================================================
+
+`timescale 1ns/1ps
+`default_nettype none
+
+module tb_rev1_top;
+
+    localparam int EXPECTED_CHECKS = 66;
+
+    localparam int N_CH        = 128;
+    localparam int FPD         = 5;
+    localparam int HDR_BYTES   = 20;
+    localparam int FRAME_BYTES = HDR_BYTES + N_CH * 2;      // 276
+    localparam int DATA_BYTES  = FPD * FRAME_BYTES;         // 1380
+    localparam int MEM_SAMPLES = 256;
+    localparam int MEM_DEPTH   = MEM_SAMPLES * 32;
+
+    localparam int  BAUD    = 6_000_000;
+    localparam real BITP    = 1.0e9 / BAUD;
+    localparam int  LED_SEC = 96_000;                        // one "second" is 1 ms
+    localparam real T96     = 10.416;                        // the stub's period
+    localparam real WIRE_NS = 2.0;
+    localparam int  EMU_PHASE = 1;     // on-chip emulator: +scan shows 1 and 2 clean
+
+    integer checks = 0;
+    integer errors = 0;
+
+    task automatic chk(input bit cond, input string name);
+        begin
+            checks = checks + 1;
+            if (cond === 1'b1) $display("  pass  %s", name);
+            else begin errors = errors + 1; $display("  FAIL  %s  at %0t", name, $time); end
+        end
+    endtask
+
+    function automatic integer zeros4(input [3:0] v);
+        zeros4 = (v[0] === 1'b0) + (v[1] === 1'b0) + (v[2] === 1'b0) + (v[3] === 1'b0);
+    endfunction
+
+    // ---------------- the board ----------------
+    reg clk_100m = 1'b0;  always #5.0 clk_100m = ~clk_100m;
+    reg clk192   = 1'b0;  always #2.6 clk192 = ~clk192;       // the chips' clock
+
+    reg        rst_btn  = 1'b1;
+    reg  [3:0] conn_sel = 4'h1;
+    reg        esp_ready = 1'b0;
+    reg  [3:1] sdio_d   = 3'b000;
+    reg        sd_cd_n  = 1'b1, imu_miso = 1'b0, mag_miso = 1'b0;
+    reg        imu_int1 = 1'b0, mag_int = 1'b0;
+    reg        uart_line = 1'b1;
+    reg        sel_emu  = 1'b0;            // step (i): talk to the second board
+
+    wire [3:0]  csn_p, csn_n, sclk_p, sclk_n, mosi_p, mosi_n;
+    wire [3:0]  miso1_p, miso2_p;
+    wire        qspi_sclk, qspi_cs_n;
+    wire [3:0]  qspi_dq, buf_io, sd_dat;
+    wire        buf_clk, sd_clk, sd_cmd, imu_sync;
+    wire [1:0]  buf_cs_n;
+    wire        sens_sclk, sens_mosi, imu_cs_n, mag_cs_n, uart_tx;
+    wire [2:0]  led;
+    wire [25:0] gpio;
+
+    hdemg_rev1_top #(.BAUD(BAUD), .LED_SEC(LED_SEC)) dut (
+        .clk_100m(clk_100m), .rst_btn(rst_btn),
+        .afe_csn_p(csn_p), .afe_csn_n(csn_n),
+        .afe_sclk_p(sclk_p), .afe_sclk_n(sclk_n),
+        .afe_mosi_p(mosi_p), .afe_mosi_n(mosi_n),
+        .afe_miso1_p(miso1_p), .afe_miso1_n(~miso1_p),
+        .afe_miso2_p(miso2_p), .afe_miso2_n(~miso2_p),
+        .conn_sel(conn_sel),
+        .qspi_sclk(qspi_sclk), .qspi_cs_n(qspi_cs_n), .qspi_dq(qspi_dq),
+        .esp_ready(esp_ready), .sdio_d(sdio_d),
+        .buf_clk(buf_clk), .buf_cs_n(buf_cs_n), .buf_io(buf_io),
+        .sd_clk(sd_clk), .sd_cmd(sd_cmd), .sd_dat(sd_dat), .sd_cd_n(sd_cd_n),
+        .sens_sclk(sens_sclk), .sens_mosi(sens_mosi),
+        .imu_cs_n(imu_cs_n), .mag_cs_n(mag_cs_n),
+        .imu_miso(imu_miso), .mag_miso(mag_miso),
+        .imu_int1(imu_int1), .mag_int(mag_int), .imu_sync(imu_sync),
+        .uart_rx(sel_emu ? 1'b1 : uart_line), .uart_tx(uart_tx),
+        .led(led), .gpio(gpio));
+
+    // Outputs the stub does not need at full speed.
+    defparam dut.u_mmcm.CLKOUT2_DIVIDE = 128;
+    defparam dut.u_mmcm.CLKOUT3_DIVIDE = 128;
+    defparam dut.u_mmcm.CLKOUT4_DIVIDE = 128;
+    defparam dut.u_mmcm.CLKOUT5_DIVIDE = 128;
+    defparam dut.u_mmcm.CLKOUT6_DIVIDE = 128;
+
+    // ---------------- pulls on the shared pins ----------------
+    reg pull = 1'b1;
+    assign (weak1, weak0) qspi_dq = {4{pull}}, buf_io = {4{pull}},
+                          sd_dat = {4{pull}}, gpio = {26{pull}};
+    assign (weak1, weak0) sd_cmd = pull, imu_sync = pull;
+
+    // ---------------- the headstage ----------------
+    integer chip_port = 0;
+    reg     emu_rst_n = 1'b0;
+    wire    e_cs, e_sclk, e_mosi, e_miso0, e_miso1;
+    reg     e_miso0_r = 1'b0, e_miso1_r = 1'b0;
+    wire    w_miso0, w_miso1;
+
+    assign #(WIRE_NS) e_cs   = csn_p[chip_port];
+    assign #(WIRE_NS) e_sclk = sclk_p[chip_port];
+    assign #(WIRE_NS) e_mosi = mosi_p[chip_port];
+    assign #(WIRE_NS) w_miso0 = e_miso0_r;
+    assign #(WIRE_NS) w_miso1 = e_miso1_r;
+
+    always @(posedge clk192) begin
+        e_miso0_r <= e_miso0;
+        e_miso1_r <= e_miso1;
+    end
+
+    rhd2164_emulator #(
+        .MEM_A_FILE("fpga/upstream/rhd2164-emulator-mem/chip0_A.mem"),
+        .MEM_B_FILE("fpga/upstream/rhd2164-emulator-mem/chip0_B.mem")
+    ) u_chip0 (.clk(clk192), .rst_n(emu_rst_n),
+               .cs(e_cs), .sclk(e_sclk), .mosi(e_mosi), .miso(e_miso0));
+
+    rhd2164_emulator #(
+        .MEM_A_FILE("fpga/upstream/rhd2164-emulator-mem/chip1_A.mem"),
+        .MEM_B_FILE("fpga/upstream/rhd2164-emulator-mem/chip1_B.mem")
+    ) u_chip1 (.clk(clk192), .rst_n(emu_rst_n),
+               .cs(e_cs), .sclk(e_sclk), .mosi(e_mosi), .miso(e_miso1));
+
+    for (genvar k = 0; k < 4; k++) begin : g_miso
+        assign miso1_p[k] = (chip_port == k) ? w_miso0 : ~w_miso0;
+        assign miso2_p[k] = (chip_port == k) ? w_miso1 : ~w_miso1;
+    end
+
+    // ---------------- the ESP ----------------
+    reg mon_en = 1'b0;
+    qspi_hd_monitor #(.EXP_BYTES(DATA_BYTES)) mon (
+        .en(mon_en), .cs_n(qspi_cs_n), .sclk(qspi_sclk), .dq(qspi_dq));
+
+    // ---------------- the second board (WITH_EMU = 1) ----------------
+    reg         rst_btn_e = 1'b1;
+    wire [3:0]  ecsn_p, ecsn_n, esclk_p, esclk_n, emosi_p, emosi_n;
+    wire        eqspi_sclk, eqspi_cs_n, euart_tx;
+    wire [3:0]  eqspi_dq;
+    wire [2:0]  eled;
+
+    hdemg_rev1_top #(
+        .BAUD(BAUD), .LED_SEC(LED_SEC), .WITH_EMU(1'b1),
+        .MEM_C0A("fpga/upstream/rhd2164-emulator-mem/chip0_A.mem"),
+        .MEM_C0B("fpga/upstream/rhd2164-emulator-mem/chip0_B.mem"),
+        .MEM_C1A("fpga/upstream/rhd2164-emulator-mem/chip1_A.mem"),
+        .MEM_C1B("fpga/upstream/rhd2164-emulator-mem/chip1_B.mem")
+    ) dut_e (
+        .clk_100m(clk_100m), .rst_btn(rst_btn_e),
+        .afe_csn_p(ecsn_p), .afe_csn_n(ecsn_n),
+        .afe_sclk_p(esclk_p), .afe_sclk_n(esclk_n),
+        .afe_mosi_p(emosi_p), .afe_mosi_n(emosi_n),
+        .afe_miso1_p(4'h0), .afe_miso1_n(4'hF),
+        .afe_miso2_p(4'h0), .afe_miso2_n(4'hF),
+        .conn_sel(4'h0),
+        .qspi_sclk(eqspi_sclk), .qspi_cs_n(eqspi_cs_n), .qspi_dq(eqspi_dq),
+        .esp_ready(1'b1), .sdio_d(3'b000),
+        .buf_clk(), .buf_cs_n(), .buf_io(),
+        .sd_clk(), .sd_cmd(), .sd_dat(), .sd_cd_n(1'b1),
+        .sens_sclk(), .sens_mosi(), .imu_cs_n(), .mag_cs_n(),
+        .imu_miso(1'b0), .mag_miso(1'b0), .imu_int1(1'b0), .mag_int(1'b0),
+        .imu_sync(),
+        .uart_rx(sel_emu ? uart_line : 1'b1), .uart_tx(euart_tx),
+        .led(eled), .gpio());
+
+    defparam dut_e.u_mmcm.CLKOUT2_DIVIDE = 128;
+    defparam dut_e.u_mmcm.CLKOUT3_DIVIDE = 128;
+    defparam dut_e.u_mmcm.CLKOUT4_DIVIDE = 128;
+    defparam dut_e.u_mmcm.CLKOUT5_DIVIDE = 128;
+    defparam dut_e.u_mmcm.CLKOUT6_DIVIDE = 128;
+
+    reg mon_e_en = 1'b0;
+    qspi_hd_monitor #(.EXP_BYTES(DATA_BYTES)) mon_e (
+        .en(mon_e_en), .cs_n(eqspi_cs_n), .sclk(eqspi_sclk), .dq(eqspi_dq));
+
+    // ---------------- edge counters ----------------
+    integer cs_falls [0:3];
+    integer line_edges [0:3];                // any change on csn, sclk or mosi
+    integer qcs_edges = 0, qsclk_edges = 0;
+    integer emu_port_edges = 0;
+
+    for (genvar k = 0; k < 4; k++) begin : g_count
+        initial begin cs_falls[k] = 0; line_edges[k] = 0; end
+        always @(negedge csn_p[k]) cs_falls[k] = cs_falls[k] + 1;
+        always @(csn_p[k] or sclk_p[k] or mosi_p[k]) line_edges[k] = line_edges[k] + 1;
+    end
+    always @(qspi_cs_n) qcs_edges = qcs_edges + 1;
+    always @(qspi_sclk) qsclk_edges = qsclk_edges + 1;
+    always @(ecsn_p or esclk_p or emosi_p) emu_port_edges = emu_port_edges + 1;
+
+    // ---------------- always-on monitors (off while the button is held) ----
+    integer multi_bad = 0, pair_bad = 0, cmd_bad = 0, width_bad = 0;
+    integer before_bad = 0, gap_bad = 0, cmds_seen = 0;
+
+    always @(csn_p) if (mon_en && zeros4(csn_p) > 1) multi_bad = multi_bad + 1;
+
+    always @(csn_p or csn_n or sclk_p or sclk_n or mosi_p or mosi_n) begin
+        #1;
+        if (mon_en && (csn_n !== ~csn_p || sclk_n !== ~sclk_p || mosi_n !== ~mosi_p))
+            pair_bad = pair_bad + 1;
+    end
+
+    for (genvar k = 0; k < 4; k++) begin : g_cmd
+        integer rises = 0;
+        real    t_fall = 0.0;
+        bit     open = 1'b0;
+        always @(negedge csn_p[k]) if (mon_en) begin
+            rises = 0; t_fall = $realtime; open = 1'b1;
+        end
+        always @(posedge sclk_p[k]) rises = rises + 1;
+        always @(posedge csn_p[k]) begin
+            if (mon_en && open) begin
+                cmds_seen = cmds_seen + 1;
+                if (rises != 16) cmd_bad = cmd_bad + 1;
+                if ($realtime - t_fall < 2749.0 || $realtime - t_fall > 2751.0)
+                    width_bad = width_bad + 1;
+            end
+            open = 1'b0;
+        end
+        always @(negedge mon_en) open = 1'b0;
+    end
+
+    wire [3:0] #15 dq_late = qspi_dq;
+
+    always @(negedge qspi_cs_n) if (mon_en && dq_late !== 4'h0) before_bad = before_bad + 1;
+
+    always @(posedge qspi_cs_n) begin
+        #40;
+        if (mon_en && qspi_dq !== 4'h0) gap_bad = gap_bad + 1;
+    end
+
+    // QSPI clock period inside a transaction.
+    real t_rise = -1.0, sclk_min = 1.0e9, sclk_max = 0.0;
+    always @(negedge qspi_cs_n) t_rise = -1.0;
+    always @(posedge qspi_sclk) if (mon_en && !qspi_cs_n) begin
+        if (t_rise >= 0.0) begin
+            if ($realtime - t_rise < sclk_min) sclk_min = $realtime - t_rise;
+            if ($realtime - t_rise > sclk_max) sclk_max = $realtime - t_rise;
+        end
+        t_rise = $realtime;
+    end
+
+    // Lamp edges.
+    integer led0_edges = 0, led2_rises = 0, led2_falls = 0;
+    real    led0_t = 0.0, led0_per = 0.0, led1_t = 0.0, led1_per = 0.0;
+    always @(led[0]) led0_edges = led0_edges + 1;
+    always @(posedge led[0]) begin led0_per = $realtime - led0_t; led0_t = $realtime; end
+    always @(posedge led[1]) begin led1_per = $realtime - led1_t; led1_t = $realtime; end
+    always @(posedge led[2]) led2_rises = led2_rises + 1;
+    always @(negedge led[2]) led2_falls = led2_falls + 1;
+
+    // ---------------- datagrams ----------------
+    function automatic integer dg_count(input bit emu);
+        dg_count = emu ? mon_e.dg_seen : mon.dg_seen;
+    endfunction
+
+    task automatic wait_dgram(output bit ok);
+        integer start, guard;
+        begin
+            start = dg_count(sel_emu);
+            ok = 1'b0;
+            for (guard = 0; guard < 20000 && !ok; guard = guard + 1) begin
+                #100;
+                if (dg_count(sel_emu) != start) ok = 1'b1;
+            end
+            if (!ok) $display("    no datagram within 2 ms");
+        end
+    endtask
+
+    function automatic [7:0] gbyte(input integer off);
+        gbyte = sel_emu ? mon_e.dgcopy[off] : mon.dgcopy[off];
+    endfunction
+
+    function automatic [15:0] g16(input integer off);
+        g16 = {gbyte(off+1), gbyte(off)};
+    endfunction
+
+    // ---------------- UART ----------------
+    wire uart_out = sel_emu ? euart_tx : uart_tx;
+
+    task automatic uart_put(input [7:0] b);
+        integer i;
+        begin
+            uart_line = 1'b0; #(BITP);
+            for (i = 0; i < 8; i = i + 1) begin uart_line = b[i]; #(BITP); end
+            uart_line = 1'b1; #(BITP);
+        end
+    endtask
+
+    task automatic uart_puts(input string s);
+        integer i;
+        for (i = 0; i < s.len(); i = i + 1) uart_put(s[i]);
+    endtask
+
+    task automatic uart_getline(output string s);
+        logic [7:0] b;
+        logic       fin;
+        integer     i;
+        begin
+            s = ""; fin = 1'b0;
+            while (!fin) begin
+                @(negedge uart_out);
+                #(BITP * 1.5);
+                for (i = 0; i < 8; i = i + 1) begin b[i] = uart_out; #(BITP); end
+                if (b == 8'h0A) fin = 1'b1;
+                else s = {s, string'(b)};
+            end
+        end
+    endtask
+
+    string reply;
+
+    task automatic cmd(input string c);
+        fork
+            uart_puts(c);
+            uart_getline(reply);
+        join
+    endtask
+
+    task automatic cmd_ok(input string c);
+        begin
+            cmd(c);
+            if (reply != "ok") begin
+                errors = errors + 1;
+                $display("  FAIL  [%s] -- board replied [%s]", c, reply);
+            end
+        end
+    endtask
+
+    function automatic [31:0] hex32(input string s, input integer from);
+        integer i;
+        logic [7:0] c;
+        begin
+            hex32 = 32'd0;
+            for (i = from; i < s.len(); i = i + 1) begin
+                c = s[i];
+                if (c >= "0" && c <= "9")      hex32 = (hex32 << 4) | (c - "0");
+                else if (c >= "a" && c <= "f") hex32 = (hex32 << 4) | (c - 8'h57);
+            end
+        end
+    endfunction
+
+    task automatic reg_rd(input string addr, output [31:0] v);
+        begin
+            cmd({"R ", addr, "\n"});
+            v = (reply.len() == 11) ? hex32(reply, 3) : 32'hxxxx_xxxx;
+        end
+    endtask
+
+    // ---------------- golden data ----------------
+    reg [15:0] m0a [0:MEM_DEPTH-1];
+    reg [15:0] m0b [0:MEM_DEPTH-1];
+    reg [15:0] m1a [0:MEM_DEPTH-1];
+    reg [15:0] m1b [0:MEM_DEPTH-1];
+
+    function automatic [15:0] mem_at(input integer c, input integer sptr);
+        integer a;
+        begin
+            a = sptr * 32 + (c % 32);
+            if      (c < 32)  mem_at = m0a[a];
+            else if (c < 64)  mem_at = m0b[a];
+            else if (c < 96)  mem_at = m1a[a];
+            else              mem_at = m1b[a];
+        end
+    endfunction
+
+    // The playback offset at which all 128 channels of frame f agree, or -1.
+    task automatic frame_offset(input integer f, output integer off);
+        integer o, c, p;
+        bit     all;
+        begin
+            o   = f * FRAME_BYTES;
+            off = -1;
+            for (p = 0; p < MEM_SAMPLES && off < 0; p = p + 1) begin
+                if (g16(o + HDR_BYTES) === m0a[p*32]) begin
+                    all = 1'b1;
+                    for (c = 0; c < N_CH; c = c + 1)
+                        if (g16(o + HDR_BYTES + 2*c) !== mem_at(c, p)) all = 1'b0;
+                    if (all) off = p;
+                end
+            end
+        end
+    endtask
+
+    // Start sampling, drop the first datagram, check `n` more, stop, drain.
+    integer r_frames_bad, r_data_bad, r_step_bad, r_missing;
+
+    task automatic run_and_check(input integer n);
+        integer d, f, off, first;
+        bit     ok;
+        begin
+            r_frames_bad = 0; r_data_bad = 0; r_step_bad = 0; r_missing = 0;
+            first = -1;
+            cmd_ok("W 00 00000001\n");
+            wait_dgram(ok);                  // may hold frames from the last port
+            if (!ok) r_missing = r_missing + 1;
+            for (d = 0; d < n; d = d + 1) begin
+                wait_dgram(ok);
+                if (!ok) r_missing = r_missing + 1;
+                for (f = 0; f < FPD; f = f + 1) begin
+                    if (g16(f*FRAME_BYTES) !== 16'hA55A ||
+                        g16(f*FRAME_BYTES + 16) !== 16'd128)
+                        r_frames_bad = r_frames_bad + 1;
+                    frame_offset(f, off);
+                    if (off < 0) r_data_bad = r_data_bad + 1;
+                    else if (first < 0) first = (off - (d*FPD + f) + MEM_SAMPLES) % MEM_SAMPLES;
+                    else if (off != (first + d*FPD + f) % MEM_SAMPLES)
+                        r_step_bad = r_step_bad + 1;
+                end
+            end
+            cmd_ok("W 00 00000000\n");
+            #1_000_000;
+        end
+    endtask
+
+    // ---------------- idle pins ----------------
+    function automatic bit follows(input bit dummy);
+        follows = qspi_dq === {4{pull}} && buf_io === {4{pull}} &&
+                  sd_cmd === pull && sd_dat === {4{pull}} && gpio === {26{pull}};
+    endfunction
+
+    task automatic check_idle(output bit ok);
+        integer i;
+        begin
+            ok = csn_p === 4'hF && csn_n === 4'h0 &&
+                 sclk_p === 4'h0 && sclk_n === 4'hF &&
+                 mosi_p === 4'h0 && mosi_n === 4'hF &&
+                 qspi_cs_n === 1'b1 && qspi_sclk === 1'b0 &&
+                 buf_clk === 1'b0 && buf_cs_n === 2'b11 && sd_clk === 1'b0 &&
+                 sens_sclk === 1'b1 && sens_mosi === 1'b0 &&
+                 imu_cs_n === 1'b1 && mag_cs_n === 1'b1 && uart_tx === 1'b1;
+            for (i = 0; i < 2; i = i + 1) begin
+                pull = i[0];
+                #2;
+                ok = ok && follows(0) && imu_sync === 1'b0;
+            end
+            pull = 1'b1;
+            #2;
+        end
+    endtask
+
+    function automatic bit released(input bit dummy);
+        released = qspi_dq === {4{pull}};
+    endfunction
+
+    task automatic check_released(output bit ok);
+        begin
+            pull = 1'b0; #2; ok = released(0);
+            pull = 1'b1; #2; ok = ok && released(0);
+        end
+    endtask
+
+    // ---------------- the run ----------------
+    integer i, p, q, n, f, off, first, base_falls, base_qcs, base_qsclk;
+    integer base_edges [0:3];
+    integer base_cs [0:3];
+    integer moves_low, ports_used, dg0, rises0, falls0, edges0;
+    integer lo_seen;
+    bit     ok, ok2, others_ok;
+    reg [31:0] v, v2, v3, v4;
+    string s;
+
+    task automatic note_ports;
+        integer k;
+        for (k = 0; k < 4; k = k + 1) begin
+            base_edges[k] = line_edges[k];
+            base_cs[k]    = cs_falls[k];
+        end
+    endtask
+
+    // No edge at all on the ports other than `sel`, and they sit at idle.
+    function automatic bit others_idle(input integer sel);
+        integer k;
+        begin
+            others_idle = 1'b1;
+            for (k = 0; k < 4; k = k + 1)
+                if (k != sel &&
+                    (line_edges[k] != base_edges[k] || csn_p[k] !== 1'b1 ||
+                     sclk_p[k] !== 1'b0 || mosi_p[k] !== 1'b0))
+                    others_idle = 1'b0;
+        end
+    endfunction
+
+    initial begin
+        $readmemh("fpga/upstream/rhd2164-emulator-mem/chip0_A.mem", m0a);
+        $readmemh("fpga/upstream/rhd2164-emulator-mem/chip0_B.mem", m0b);
+        $readmemh("fpga/upstream/rhd2164-emulator-mem/chip1_A.mem", m1a);
+        $readmemh("fpga/upstream/rhd2164-emulator-mem/chip1_B.mem", m1b);
+
+        // ============================================================
+        $display("\n=== (a) reset and idle ===");
+        #1 check_idle(ok);
+        chk(ok, "idle at time 0");
+        #500 check_idle(ok);
+        chk(ok, "idle in reset");
+        chk(led === 3'b000, "lamps dark in reset");
+        rst_btn = 1'b0;
+        #3000;
+        emu_rst_n = 1'b1;
+        #1000 check_idle(ok);
+        chk(ok, "idle after reset");
+        ok = 1'b1;
+        for (i = 0; i < 32; i = i + 1) begin
+            {sdio_d, imu_miso, mag_miso, imu_int1, mag_int, sd_cd_n} = 8'($urandom);
+            #37 check_idle(ok2);
+            ok = ok && ok2;
+        end
+        chk(ok, "idle whatever the inputs do");
+        mon_en = 1'b1;
+
+        // ============================================================
+        $display("\n=== (b) registers ===");
+        reg_rd("1f", v);
+        chk(v === 32'h1C10_0003, "ID reads 1C100003");
+        reg_rd("04", v);
+        chk(v === 32'd3, "SPI_DIV reads 3 after reset");
+        cmd_ok("W 04 00000000\n");
+        reg_rd("04", v);
+        chk(v === 32'd1, "SPI_DIV 0 reads back 1");
+        cmd_ok("W 04 00000003\n");
+
+        // ============================================================
+        $display("\n=== (c) four ports ===");
+        esp_ready = 1'b1;
+        cmd_ok("W 01 00003000\n");
+        cmd_ok("W 02 00000002\n");
+        for (p = 0; p < 4; p = p + 1) begin
+            conn_sel  = 4'(1 << p);
+            chip_port = p;
+            #1000;
+            note_ports;
+            cmd_ok("W 00 00000002\n");
+            run_and_check(2);
+            chk(r_missing == 0 && r_frames_bad == 0, $sformatf("port %0d: frames whole", p));
+            chk(r_missing == 0 && r_data_bad == 0, $sformatf("port %0d: all 128 channels", p));
+            chk(r_missing == 0 && r_data_bad == 0 && r_step_bad == 0,
+                $sformatf("port %0d: one sample per frame", p));
+            reg_rd("16", v);
+            reg_rd("17", v2);
+            reg_rd("18", v3);
+            chk(v > 0 && v2 === 32'd0 && v3 === 32'd0,
+                $sformatf("port %0d: link errors zero", p));
+            reg_rd("13", v);
+            chk(v === 32'd0, $sformatf("port %0d: no overruns", p));
+            n = cs_falls[p] - base_cs[p];
+            chk(n > 0 && (n % 35) == 0, $sformatf("port %0d: carried the traffic", p));
+            chk(others_idle(p), $sformatf("port %0d: the others idle", p));
+        end
+
+        // ============================================================
+        $display("\n=== (d) switch ===");
+        conn_sel  = 4'b1100;
+        chip_port = 2;
+        #1000;
+        note_ports;
+        run_and_check(1);
+        chk(r_missing == 0 && r_data_bad == 0 && cs_falls[2] > base_cs[2] && others_idle(2),
+            "two switches on: the lower port");
+
+        conn_sel  = 4'b0000;
+        chip_port = 0;
+        #1000;
+        note_ports;
+        run_and_check(1);
+        chk(r_missing == 0 && r_data_bad == 0 && cs_falls[0] > base_cs[0] && others_idle(0),
+            "no switch on: port A");
+
+        note_ports;
+        cmd_ok("W 00 00000001\n");
+        moves_low = 0;
+        for (i = 0; i < 8; i = i + 1) begin
+            #(150_000 + 13_777 * i);
+            if (i[0] == 1'b0 || i == 7) begin
+                wait (csn_p === 4'hF);
+                wait (csn_p !== 4'hF);
+                #(300 + 211 * i);
+            end
+            if (csn_p !== 4'hF) moves_low = moves_low + 1;
+            conn_sel = 4'(1 << ((i + 1) % 4));
+        end
+        #300_000;
+        cmd_ok("W 00 00000000\n");
+        #1_000_000;
+        ports_used = 0;
+        for (i = 0; i < 4; i = i + 1)
+            if (cs_falls[i] > base_cs[i]) ports_used = ports_used + 1;
+        $display("    %0d moves with chip select low, %0d ports used", moves_low, ports_used);
+        chk(ports_used >= 2 && moves_low >= 4, "switch moved while sampling");
+
+        conn_sel  = 4'b0001;
+        chip_port = 0;
+        #1000;
+
+        // ============================================================
+        $display("\n=== (e) ESP lines ===");
+        chk(qspi_dq === 4'h0 && pull === 1'b1, "held low between transfers while ready");
+        esp_ready = 1'b0;
+        #1000 check_released(ok);
+        chk(ok, "released when not ready");
+
+        esp_ready = 1'b1;
+        cmd_ok("W 00 00000002\n");
+        cmd_ok("W 00 00000001\n");
+        @(negedge qspi_cs_n);
+        #1000;
+        dg0 = mon.dg_seen;
+        esp_ready = 1'b0;
+        wait_dgram(ok);
+        chk(ok && mon.dg_seen == dg0 + 1 && mon.seg_bytes == DATA_BYTES,
+            "ready drops mid-transfer: finished");
+        #1000 check_released(ok);
+        chk(ok, "released after it");
+
+        base_qcs = qcs_edges; base_qsclk = qsclk_edges;
+        #2_000_000;
+        reg_rd("14", v);
+        chk(qcs_edges == base_qcs && qsclk_edges == base_qsclk && v > 0 &&
+            qspi_cs_n === 1'b1 && qspi_sclk === 1'b0, "no transfer while not ready");
+
+        dg0 = mon.dg_seen;
+        esp_ready = 1'b1;
+        #11 esp_ready = 1'b0;
+        #1_000_000;
+        chk(mon.dg_seen == dg0 + 1, "one short ready pulse: one transfer");
+
+        esp_ready = 1'b1;
+        wait_dgram(ok);
+        wait_dgram(ok2);
+        chk(ok && ok2, "runs again when ready returns");
+        $display("    QSPI SCLK period %0.1f .. %0.1f ns", sclk_min, sclk_max);
+        chk(sclk_min > 124.0 && sclk_max < 126.0, "QSPI clock is 8 MHz");
+        cmd_ok("W 00 00000000\n");
+        #2_000_000;
+
+        // ============================================================
+        $display("\n=== (f) lamps ===");
+        @(posedge led[1]);
+        @(posedge led[1]);
+        #1;
+        $display("    heartbeat period %0.0f ns", led1_per);
+        chk(led1_per > 999_000.0 && led1_per < 1_001_000.0, "heartbeat 1 Hz");
+
+        cmd_ok("W 00 00000001\n");
+        #300_000;
+        edges0 = led0_edges;
+        #600_000;
+        chk(led[0] === 1'b1 && led0_edges == edges0, "run lamp solid, link good");
+
+        conn_sel = 4'b0010;              // no chips on port B
+        #300_000;
+        @(posedge led[0]);
+        @(posedge led[0]);
+        #1;
+        $display("    blink period %0.0f ns", led0_per);
+        chk(led0_per > 249_750.0 && led0_per < 250_250.0, "run lamp blinks, link bad");
+
+        cmd_ok("W 03 00000004\n");
+        #300_000;
+        edges0 = led0_edges;
+        #600_000;
+        chk(led[0] === 1'b1 && led0_edges == edges0, "run lamp solid in pattern mode");
+
+        cmd_ok("W 00 00000000\n");
+        #10_000;
+        edges0 = led0_edges;
+        #600_000;
+        chk(led[0] === 1'b0 && led0_edges == edges0, "run lamp dark when stopped");
+
+        #1_500_000;
+        cmd_ok("W 00 00000001\n");
+        wait_dgram(ok);
+        #150_000;
+        ok = led[2] === 1'b0;
+        rises0 = led2_rises; falls0 = led2_falls; dg0 = mon.dg_seen;
+        for (i = 0; i < 3; i = i + 1) wait_dgram(ok2);
+        #150_000;
+        chk(ok && ok2 && mon.dg_seen - dg0 == 3 && led2_rises - rises0 == 3 &&
+            led2_falls - falls0 == 3 && led[2] === 1'b0, "one lamp pulse per transfer");
+        cmd_ok("W 00 00000000\n");
+        #2_000_000;
+
+        // ============================================================
+        $display("\n=== (g) button ===");
+        conn_sel = 4'b0001;
+        chip_port = 0;
+        cmd_ok("W 03 00000000\n");
+        cmd_ok("W 00 00000001\n");
+        wait_dgram(ok);
+        @(negedge qspi_cs_n);
+        #5000;
+        @(negedge csn_p[0]);
+        #1000;
+        ok = qspi_cs_n === 1'b0 && csn_p[0] === 1'b0;    // both are really busy
+        mon_en  = 1'b0;
+        rst_btn = 1'b1;
+        #20 check_idle(ok2);
+        ok = ok && ok2;
+        #2000 check_idle(ok2);
+        chk(ok && ok2, "button: pads idle at once");
+        chk(led === 3'b000, "button: lamps dark");
+        rst_btn = 1'b0;
+        #3000;
+        mon_en = 1'b1;
+        reg_rd("1f", v);
+        reg_rd("04", v2);
+        reg_rd("00", v3);
+        chk(v === 32'h1C10_0003 && v2 === 32'd3 && v3 === 32'd0, "button: starts clean");
+
+        // ============================================================
+        $display("\n=== (h) monitors ===");
+        chk(multi_bad == 0, "only one port selected");
+        chk(pair_bad == 0, "pairs are complementary");
+        chk(cmd_bad == 0 && cmds_seen > 1000, "whole commands only");
+        chk(width_bad == 0 && cmds_seen > 1000, "chip select low for 66 ticks");
+        chk(before_bad == 0, "data lines driven before chip select");
+        chk(gap_bad == 0, "data lines driven in the gap");
+        $display("    proto_err %0d bad_len %0d missing_done %0d orphan_done %0d",
+                 mon.proto_err, mon.bad_len, mon.missing_done, mon.orphan_done);
+        chk(mon.proto_err == 0 && mon.bad_len == 0 && mon.missing_done == 0 &&
+            mon.orphan_done == 0 && mon.dg_seen > 10, "ESP protocol clean");
+
+        // ============================================================
+        $display("\n=== (i) on-chip emulated headstages ===");
+        mon_en    = 1'b0;
+        rst_btn   = 1'b1;
+        sel_emu   = 1'b1;
+        rst_btn_e = 1'b0;
+        #4000;
+        mon_e_en = 1'b1;
+        reg_rd("1e", v);
+        chk(v[8] === 1'b1, "caps bit 8 set");
+        cmd_ok("W 01 00003000\n");
+        cmd_ok("W 03 00000008\n");
+        $sformat(s, "W 02 %08x\n", EMU_PHASE);
+        cmd_ok(s);
+        base_falls = emu_port_edges;
+        run_and_check(2);
+        chk(r_missing == 0 && r_frames_bad == 0 && r_data_bad == 0 && r_step_bad == 0,
+            "emulator: all 128 channels");
+        chk(emu_port_edges == base_falls && ecsn_p === 4'hF && esclk_p === 4'h0 &&
+            emosi_p === 4'h0, "emulator: four ports idle");
+
+        if ($test$plusargs("scan")) begin
+            for (q = 0; q < 16; q = q + 1) begin
+                $sformat(s, "W 02 %08x\n", q);
+                cmd_ok(s);
+                run_and_check(1);
+                $display("    emulator PHASE_SELECT %2d: %0d bad frames", q, r_data_bad);
+            end
+        end
+
+        // ============================================================
+        $display("\n=== %0d error(s) over %0d checks ===", errors, checks);
+        if (errors == 0 && checks == EXPECTED_CHECKS) begin
+            $display("ALL CHECKS PASSED");
+            $finish;
+        end else begin
+            $display("errors = %0d, checks = %0d of %0d", errors, checks, EXPECTED_CHECKS);
+            $fatal(1);
+        end
+    end
+
+    initial begin
+        #60_000_000;
+        if ($test$plusargs("scan")) #100_000_000;      // the scan is a manual aid
+        $display("TIMEOUT");
+        $fatal(1);
+    end
+
+endmodule
+
+`default_nettype wire

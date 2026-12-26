@@ -607,14 +607,15 @@ every `status_period` ticks (0 = never).
   `sd_dat[0]`, `imu_miso`, `mag_miso`.
 - An input pad flop makes an asynchronous input reach a module's own two-flop
   synchroniser one clock later. Harmless, but count it.
-- **Reset.** The button does not reset the MMCM: it only resets the logic
-  (button or MMCM not locked, synchronised to the 96 MHz clock). If the
-  button stopped the clock, pads with a synchronous reset would freeze in
-  whatever state they were in, a chip select held low for instance. Every
-  pad flop resets to its idle level (chip selects high, clocks low except
-  `sens_sclk` high, tri-state lines released), and since Vivado gives a flop
-  the same value at power-up as at reset, the pads are also idle between
-  configuration and MMCM lock.
+- **Reset, and the one asynchronous reset in Rev1.** The button resets the
+  MMCM, so the clock stops while it is held. A pad flop with a synchronous
+  reset would then freeze in whatever state it was in: a chip select held
+  low, or the ESP data lines driven into a module that is rebooting. So the
+  **output** pad flops (and the lamps) are cleared asynchronously and
+  released in step with the clock; everything else keeps the synchronous
+  reset of section 10. Every output pad flop resets, and powers up, to its
+  idle level: chip selects high, clocks low except `sens_sclk` high,
+  tri-state lines released.
 - Pulls set in the generated pin file: pull-down on `esp_ready`, `imu_int1`
   and `mag_int`; pull-up on `buf_io[1:0]` (the board pulls up only
   `buf_io[3:2]`), so a missing PSRAM chip reads as all ones.
