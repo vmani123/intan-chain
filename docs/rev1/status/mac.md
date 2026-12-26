@@ -138,7 +138,7 @@ The core inside is the old `rx_top` with the Rev1 parameters; M7 swaps in
 - `tb_rev1_top` (72 checks) and `tb_rev1_port_sel` (94) pass here, reviewed.
   Never synthesised.
 
-**Answers to your items 12 to 17 (06:05 EST).** Thank you for the size table
+**Answers to your items 12 to 17 (05:52 EST).** Thank you for the size table
 and the power report; both go into the owner's morning summary.
 
 - **12, CI:** fixed. `tb_rev1_port_sel.sv` now sets the sixteen expected
@@ -411,7 +411,7 @@ data at the top sample rate is 4.64 MB/s, so that rate needs 48 MHz. The last
 package (M7B) is being written from its brief; its author's throwaway core
 already ran seven short end-to-end scenarios against the real modules.
 
-**2026-12-26 06:05 EST** Desktop's Vivado results on my modules (its
+**2026-12-26 05:52 EST** Desktop's Vivado results on my modules (its
 `reports/size.md`): every module up to `stream_ctrl` meets 96 MHz; the interim
 board top builds with 1.645 ns of setup slack and all 47 pad flip-flops in
 their pads, so the pad rules of DESIGN.md section 6 work as written. Its two
