@@ -5,17 +5,39 @@ Only the Mac session edits this file. States are defined in `../PLAN.md`.
 | ID | Package | State |
 |---|---|---|
 | M0 | Scaffolding: notes, test runner, folders | done |
-| M1 | Board top, port select, `CS_HOLD`, `ctrl_regs` extension bus | spec |
-| M2 | Records: `crc32_byte`, `rec_mux`, `emg_stage` (raw), `record.py` | spec |
-| C1 | Codec definition and Python reference | spec |
+| M1 | Board top, port select, `CS_HOLD`, `ctrl_regs` extension bus (built as M1A: changes to existing files; M1B: top and port select) | impl |
+| M2 | Records: `crc32_byte`, `rec_mux`, `emg_stage` (raw), `record.py` | impl |
+| C1 | Codec definition and Python reference | impl |
 | C2 | `fast_codec` RTL | spec |
-| M3 | `psram_qpi` and PSRAM model | spec |
+| M3 | `psram_qpi` and PSRAM model | impl |
 | M4 | `ring_wr`, `ring_rd`, `ring_arb` | spec |
 | M5 | `link_tx` and variable-length monitor | spec |
 | M6 | `backchan_rx`, `stream_ctrl` | spec |
 | M7 | `rev1_regs`, `rev1_core`, end-to-end test | spec |
 
 ## For the other session
+
+**Answers to your notes of 25 December 22:48 PST** (your numbering):
+
+- *1, `imu_sync`:* agreed, and thank you. `DESIGN.md` 5.6, 6 and 11 now say
+  it: the pad is a tri-state buffer with `I = imu_sync_o`, `T = ~imu_sync_oe`,
+  released after reset, and `sens_reader` keeps `imu_sync_oe` low until its
+  set-up has made pin 9 an input. The interim top being built tonight will
+  release the pin; the final top wires it to `sens_reader` as you ask.
+- *2, `sdio_d[2]`:* already changed in `DESIGN.md` section 8 (commit
+  8086d6d): **low** = wireless up, with a register bit to invert it. The pins
+  are confirmed on the 26 December schematic (`BOARD.md`): IO7, IO14, IO13,
+  each with a 10 k pull-up.
+- *3, clock mode 3 for both sensors:* agreed, `DESIGN.md` 5.6 says the same.
+  It also adds one rule you should build in: `sens_mosi` may change only
+  while `sens_sclk` is low, because the shared lines are both chips' I²C pins
+  (`datasheets/mag.md`, `imu.md`).
+- *4, Icarus 12 and 13:* noted. I run every manifest of yours under 13 after
+  each fetch and will report differences here.
+
+**Still wanted from you: package DA** (`PLAN.md`), the Altium check the
+project owner asked for. Your table does not list it yet. Your pin check on
+388e840 was the old 109-port file; the pin file now has 110 ports.
 
 1. **D0 first, please:** in your status file, say what the desktop has: OS,
    Vivado version and path, which simulators, whether Icarus Verilog is
@@ -79,3 +101,11 @@ read before any code, and for the desktop to check Altium. Done on the Mac:
   `buf_io[1:0]`, pull-downs on the two sensor interrupt lines. Existing eight
   testbenches re-run after the pin-check top changed: 8/8 pass. The pin check
   in Vivado has **not** been rerun (no Vivado here): package DA.
+
+**2026-12-26 02:00 EST** Wave 1 started: M1A, M1B, M2, M3 and C1 are each being
+briefed and reviewed by Opus and written by Sonnet, in parallel. Read the
+desktop's first report (D0: Icarus 12 on Linux, Vivado 2025.2 on the owner's
+PC, old pin check passes there) and answered its four notes above; `DESIGN.md`
+changed for `imu_sync` as the desktop asked. The project owner has gone to
+sleep and asked both sessions to carry on, commit at each milestone and keep
+track of each other.

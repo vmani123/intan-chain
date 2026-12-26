@@ -417,7 +417,7 @@ module sens_reader #(
     input  wire        imu_int1,           // asynchronous
     input  wire        mag_int,            // asynchronous
     output wire        imu_sync_o,         // the IMU's pin 9: low, or a 32 kHz clock (imu_clkin_en)
-    output wire        imu_sync_oe,
+    output wire        imu_sync_oe,        // low until the set-up list has made pin 9 an input of the chip
     input  wire        imu_en,
     input  wire        mag_en,
     input  wire        imu_clkin_en,       // 1: 32 kHz on pin 9 and the external-clock set-up entries
@@ -487,8 +487,11 @@ list", "Sample read", "Per-sample sequence").
 - `imu_clkin_en` high: `imu_sync_o` carries a 32 kHz square wave (96 MHz /
   3,000) and the set-up list includes the external-clock entries, which ties
   the IMU's sample rate to the EMG clock. Low (the default): the pin is
-  driven low, which the datasheet confirms is right for an unused pin. This
-  option is the last thing to build.
+  driven low. Either way `imu_sync_oe` stays low until the set-up list has
+  written the register that makes pin 9 an input of the chip (`7Bh` in bank
+  1): after power-up the pin is the chip's INT2 **output**, and driving it
+  then would put two outputs on one net. The clock option is the last thing
+  to build.
 - The pass-through lets the host read and write any sensor register over the
   debug UART, so the lists can be corrected on the bench. Bit 7 of `pt_reg` is
   ignored. The magnetometer's control registers cannot be read back.
@@ -518,7 +521,9 @@ every `status_period` ticks (0 = never).
   port; the 100 Ω input termination is already in the generated XDC.
 - `WITH_EMU = 1` builds the on-chip emulated headstages, reached with `MODE`
   bit3 as on the Arty; the LVDS outputs then stay idle.
-- `imu_sync` is driven low unless the IMU's external clock is switched on.
+- `imu_sync` goes through a tri-state pad (`I = imu_sync_o`,
+  `T = ~imu_sync_oe`) and is released after reset; `sens_reader` drives it
+  only once its set-up has made the IMU's pin 9 an input (section 5.6).
   `gpio[25:0]` and `sdio_d[3:1]` are never driven.
 - `buf_cs_n[1:0]`: one chip select per PSRAM chip. Every PSRAM, ESP, card and
   sensor pad has one flip-flop in each direction.
@@ -637,7 +642,7 @@ board facts in `BOARD.md`):
 | PSRAM power-up wait | 150 µs; the design waits 200 |
 | PSRAM read timing | sampling point worked out from the datasheet for 24 MHz (`rd_phase` 3 on the board) |
 | IMU and magnetometer registers | start-up lists written from the datasheets; the buses need SPI mode 3 and the data-line rule of section 5.6 |
-| IMU pin 9 when unused | drive low, as assumed. It can also take a 32 kHz clock |
+| IMU pin 9 | after power-up it is an output of the chip (INT2), so the FPGA releases it until set-up has made it an input, then drives it low. It can also take a 32 kHz clock |
 | microSD pull-ups | present on every card line |
 | ESP pins behind `sdio_d[3:1]` | IO7, IO14, IO13, each pulled up |
 | Headstage chip-select hold and conversion time | 20.8 ns and 950 ns: `CS_HOLD` 2 and `SPI_DIV` ≥ 1 are right |
