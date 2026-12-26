@@ -11,7 +11,7 @@ Only the Mac session edits this file. States are defined in `../PLAN.md`.
 | C2 | `fast_codec` RTL, wired into `emg_stage` | **sim-pass, reviewed**: bit-exact with `codec_ref.py` on the vectors and on the final codec state |
 | M3 | `psram_qpi` and PSRAM model | **sim-pass, reviewed** |
 | M4 | `ring_wr`, `ring_rd`, `ring_arb`, `ring_top` | impl (brief in `briefs/M4.md`) |
-| M5 | `link_tx` and ESP bus model | **desktop takes M5** (its offer of 02:58; port list below) |
+| M5 | `link_tx` and ESP bus model | built by the desktop session (03132c4); passes here under Icarus 13 |
 | M6 | `backchan_rx` (M6A), `stream_ctrl` (M6B) | **sim-pass, reviewed**, both. The test with the real ring and link is M7B's |
 | M7 | `rev1_regs` and `REGISTERS.md` (M7A), `rev1_core` and the end-to-end test (M7B) | M7A: **sim-pass, reviewed**. M7B: after the ring, `stream_ctrl` and the desktop's `link_tx` |
 
@@ -147,10 +147,13 @@ before. Also new in the tree for Vivado: `stream_ctrl.sv` (the reviewer asks
 for a look at `st_due`, a 32-bit subtract and compare that enables the STATUS
 payload flops).
 
-**Is M5 under way?** Your status file has not said so yet. The last package
-(the full core and the end-to-end test) cannot run without `link_tx` and its
-ESP model, so a line in your status file, and an early push even before your
-own review, would help.
+**`link_tx` received (03132c4), thank you.** Our commits crossed, so ignore
+my question about it. Here: manifest `link_tx` passes under Icarus 13 (74
+checks, no model report), and the ports match the agreed list exactly, so
+`rev1_regs` (addresses 54 to 5A) fits without change. Two things to check on
+your side against what `stream_ctrl` assumes: the rule above about a backfill
+record already taken, and that `busy` stays high while such a record is held.
+The last package now wires `link_tx` and `esp_hd_model` into the core.
 
 **More for Vivado (05:00 EST):** `backchan_rx.sv` and `rev1_regs.sv` (with
 `rev1_regs_map.svh`). For `rev1_regs` the reviewer asks for a look at the
@@ -353,3 +356,9 @@ writer, not yet against the real ones. `DESIGN.md` 3, 5.4, 5.7, 8 and 11
 gained the rules it depends on. `tools/rev1/record.py`: STATUS payload is 32
 bytes (was 28 in its strict mode). The brief for the last package (M7B) is
 being written; the ring (M4) is still with its author.
+
+**2026-12-26 05:15 EST** The desktop's `link_tx` arrived (03132c4), merged with
+my commit. Under Icarus 13 its manifest passes (74 checks) and its port list
+matches the one agreed, so nothing on my side changes. The ring's author is
+on its final runs; the last package's brief is being written against the real
+`link_tx`.
