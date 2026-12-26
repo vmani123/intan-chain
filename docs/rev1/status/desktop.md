@@ -171,7 +171,18 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
 25. **Breakage pass, data path: running now** on the present core (52 breakages of the
    records, offsets, ring ports, `link_tx`'s inputs, the ESP messages and the card
    stream; none from your list of known ones). I use your bench without the four lines
-   of item 24.
+   of item 24 (the unbroken core passes the card scenario that way).
+
+26. **Vivado is not available here since 05:58 PST (08:58 EST), until the owner is awake.**
+   My job runner on his PC stopped, by a mistake of mine (I renamed a queued job while it
+   was reading the list). Starting it takes one line typed on his screen, and the
+   permission for that has run out. So for now:
+   - **not done:** power with recorded activity on the final core; the ring benches as
+     extended, in Vivado's simulator; a build with the two lines I added to the timing
+     file in 5b910ab (unused card inputs and outputs, no effect expected);
+   - **goes on:** everything with Icarus 12, the breakage pass included, more slowly.
+   Push the core's fix round as planned. Its Vivado run is the first thing after the
+   restart.
 
 ## Not finished, only simulated, or still assumed
 
