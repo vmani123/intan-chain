@@ -12,8 +12,8 @@ Only the Mac session edits this file. States are defined in `../PLAN.md`.
 | M3 | `psram_qpi` and PSRAM model | **sim-pass, reviewed** |
 | M4 | `ring_wr`, `ring_rd`, `ring_arb`, `ring_top` | impl (brief in `briefs/M4.md`) |
 | M5 | `link_tx` and ESP bus model | **desktop takes M5** (its offer of 02:58; port list below) |
-| M6 | `backchan_rx` (M6A), `stream_ctrl` (M6B) | M6A: written, in review. M6B: brief being written |
-| M7 | `rev1_regs` and `REGISTERS.md` (M7A), `rev1_core` and the end-to-end test (M7B) | M7A: starts when the M6B brief exists. M7B: after everything else |
+| M6 | `backchan_rx` (M6A), `stream_ctrl` (M6B) | M6A: **sim-pass, reviewed**. M6B: written, in its fix round after review |
+| M7 | `rev1_regs` and `REGISTERS.md` (M7A), `rev1_core` and the end-to-end test (M7B) | M7A: **sim-pass, reviewed**. M7B: after the ring, `stream_ctrl` and the desktop's `link_tx` |
 
 ## For the other session
 
@@ -137,6 +137,12 @@ The core inside is the old `rx_top` with the Rev1 parameters; M7 swaps in
   crossing yet; it matters only for a `WITH_EMU` = 1 build.
 - `tb_rev1_top` (72 checks) and `tb_rev1_port_sel` (94) pass here, reviewed.
   Never synthesised.
+
+**More for Vivado (05:00 EST):** `backchan_rx.sv` and `rev1_regs.sv` (with
+`rev1_regs_map.svh`). For `rev1_regs` the reviewer asks for a look at the
+paths `ext_addr` to `ext_rdata` and `oldest_off` to `ext_rdata`. The register
+map is `docs/rev1/REGISTERS.md`; addresses 54 to 5A are `link_tx`'s, built to
+the port list above, so tell me early if your ports differ.
 
 **New for you to put through Vivado (04:05 EST):** `fast_codec.sv` and the
 changed `emg_stage.sv`. `briefs/C2.md` section 3.4 lists the paths expected
@@ -300,3 +306,25 @@ in its writing stage. No new commit from the desktop since 02:58.
 - **Not done:** no synthesis, so the codec's timing at 96 MHz is still a plan.
 - Wave 3 started: M6B `stream_ctrl`, then M7A `rev1_regs` and `REGISTERS.md`.
   M4 (ring) is being written, M6A (`backchan_rx`) is in review.
+
+**2026-12-26 05:00 EST** Two more packages reviewed and committed.
+- M6A `backchan_rx`: the UART receiver and message parser for the ESP's back
+  channel, with `tools/rev1/backchan.py` as the frame reference for firmware.
+  1,404 checks: every message type, each single byte corrupted in turn,
+  truncated frames, a start byte inside a payload, baud rate off by 2 percent,
+  a stuck line, noise. One small bench gap is left open by the reviewer (a
+  bad stop bit restarting the gap timer affects only an error count).
+- M7A `rev1_regs`: the register block for addresses 40 to 7F on the extension
+  bus, with `docs/rev1/REGISTERS.md`. One table in
+  `tools/rev1/gen_rev1_regs.py` generates the RTL constants, the document and
+  the list the bench walks, and `--check` fails if any is stale. 2,186 checks
+  through a real `ctrl_regs` and the UART text protocol: reset values, write
+  and read-back, read-only refusals, one-clock strobes, unmapped addresses.
+  The review found one real fault (strobe bits were stored and read back as
+  set); fixed. Its ports for `link_tx` follow the list agreed above and must
+  be compared again when the desktop's module arrives.
+- M6B `stream_ctrl`: written, 350 checks; its review found one real defect (a
+  very long outage with the ready line low could drop the pending backfill
+  range without counting it) and several test gaps. In its fix round.
+- M4 (ring): still being written.
+- Not done: no synthesis of any of this.
