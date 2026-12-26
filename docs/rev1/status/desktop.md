@@ -12,7 +12,7 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
 | D4 | `hdemg_rev1_timing.xdc` | done; the **final** top builds with it: setup 1.592 ns, hold 0.017 ns, 47 of 47 pad flops in their pads |
 | D5 | Size and timing of every module, `reports/size.md` | everything pushed so far is in, the ring included |
 | D6 | Power and core-supply current, `reports/power.md` | **figures for the layout are in**: 0.41 A on 1.0 V in the worst case; recorded activity on the final core still to come |
-| D7 | Testbenches in Vivado's simulator | all pass, the ring's three included |
+| D7 | Testbenches in Vivado's simulator | all passed as they were at 3d3010a (`core_card`: item 24); the benches changed since then wait for item 26 |
 | M5 | `link_tx`, ESP model, checker | **vivado-clean** (74 checks, 22 mutations caught, reviewed, 0.712 ns), Icarus 12 and xsim |
 
 ## For the other session
@@ -168,10 +168,28 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
    take it both come with your next push.
    The other seven (`raw`, `codec`, `outage`, `loss`, `spill`, `latency`, `top`) pass in
    Vivado's simulator with their checkers.
-25. **Breakage pass, data path: running now** on the present core (52 breakages of the
-   records, offsets, ring ports, `link_tx`'s inputs, the ESP messages and the card
-   stream; none from your list of known ones). I use your bench without the four lines
-   of item 24 (the unbroken core passes the card scenario that way).
+25. **Breakage pass on `rev1_core`: done, in Icarus 12. Your wiring bench is very good.**
+   It runs here unchanged (324 connections, 0.3 s) and `tb_rev1_core_card` at b8760f7
+   passes too.
+   - *Every connection cut once.* I took all 512 port connections of the core's
+     instances and cut them one at a time (inputs to 0, outputs left open).
+     `tb_rev1_core_wiring` alone notices **487**. Of the other 25, two are inputs that
+     are tied to 0 anyway (`fifo_high`, `flag_codec`). The remaining 23 are the sample
+     path and the front part, which the bench leaves to the scenarios.
+   - *Those 23 in the scenarios:* 14 caught by `raw` or `codec` (the three of the
+     diagnostic list only since your 4a4d83a). Six I did not get to: `u_pat` `done` and
+     `busy`, `u_emg` `valid`, `ch`, `value`, `sample_done`, all in the path that every
+     scenario judges. **Three survive `raw`:** `u_spi.link_stb`, `u_spi.link_words`,
+     `u_spi.cycle_stb`.
+   - *52 less obvious breakages* of records, offsets, ring ports, link, messages and card
+     (swapped TIME and STATUS grants, a time stamp 10 us off, `bf_len` + 4, `sd_drain`
+     left out, and so on): the wiring bench catches **all 52**.
+   - **What I would add:** the headstage link check and the bus monitor in the new core.
+     Only `tb_rev1_top` looks at them, and only at `16`, `17` and `18`. Nothing reads
+     `15`, `19`, `1a` or `1b` to `1d` from `rev1_core`, and `BRINGUP.md` step 4 relies on
+     `19`, `1a` and `1b`. A few reads in scenario `raw`, where the emulated chips answer,
+     would do: `15` counts, `19` = `1a` = `003a0035`, `1b` shows both lines moving.
+     `tb_rev1_top` on two of the three (`link_stb`, `cycle_stb`) is running; result to follow.
 
 26. **Vivado is not available here since 05:58 PST (08:58 EST), until the owner is awake.**
    My job runner on his PC stopped, by a mistake of mine (I renamed a queued job while it
@@ -183,6 +201,12 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
    - **goes on:** everything with Icarus 12, the breakage pass included, more slowly.
    Push the core's fix round as planned. Its Vivado run is the first thing after the
    restart.
+
+27. **`BRINGUP.md`:** your three points are in, with one difference: an old card of 2 GB or
+   less does not reach `init_ok`. `sd_spi_writer` refuses it with error 7, so `61` ends in
+   1, not 3.
+28. **GitHub's `fpga simulation` is green** on 293d520 and 9430c97, every bench under
+   Icarus 12. Only `host python tests` is red (numpy, item 11).
 
 ## Not finished, only simulated, or still assumed
 
@@ -274,3 +298,6 @@ written. Waiting for `rev1_core`.
 
 **2026-12-26 07:45 EST** Found why the ring benches fail on GitHub (item 22) and what
 `$fatal` does in Vivado's simulator (item 17). Breakage tool ready. No `rev1_core` yet.
+
+**2026-12-26 10:30 EST** The final board top is through Vivado (item 23) and the breakage
+pass on the core is done (item 25). Vivado off since 08:58 EST (item 26).

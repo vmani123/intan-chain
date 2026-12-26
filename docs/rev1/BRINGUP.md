@@ -80,9 +80,9 @@ the older bench, so its tools may need a change before they accept this board.
 | `R 6d`, wait 10 s, `R 6d` | about 1,000 more (`3e8`) | **note the real figure**: the datasheet contradicts itself here |
 | `R 6e` | `00000000` | upper half counting: the interrupt line of a chip is not arriving, and the 50 ms watchdog does the work |
 
-Then lay the board flat, `W 6a 01022300`, `R 6b`: the second byte from the left is the top
-half of the up-down axis, about `08` or `f8` for one g. Turn the board over: it must
-change to the other one.
+Then, only after that set-up, lay the board flat, `W 6a 01022300`, `R 6b`: the second
+byte from the left is the top half of the up-down axis, about `08` or `f8` for one g.
+Turn the board over: it must change to the other one.
 
 ## 6. The card
 
@@ -93,6 +93,7 @@ any file system that is there.**
    bit must be 1 with the card in. If it is the other way round, use `W 5f 00000002`, and
    add 2 to every later write to `5f`.
 2. `W 5f 00000101`, wait a second, `R 61`. Bits 0, 1 and 2 must be set (last digit 7).
+   An old card of 2 GB or less ends in error `07` with last digit 1; it does not work here.
    An error code is in the second byte from the right; its table is in `REGISTERS.md`.
 3. Record: `W 70 00000010`, `W 40 00000001`, `W 00 00000001`. After ten seconds stop with
    `W 40 00000000` **first**, then `W 00 00000000`.
@@ -118,6 +119,9 @@ always switch streaming on (`40`) before sampling (`00`).
 | `W 40 00000001`, `W 00 00000001` | the transfer lamp flickers, `R 56` rises | |
 | `R 59` | stays at 0 | live records are dropped: the ESP is too slow. They are sent again from the PSRAM, so look at `R 58` too |
 | `R 14` | rises slowly or not at all | time spent waiting for the ready line, in clocks |
+
+If the firmware also sends messages back (what it has received, the time of day), use
+`W 40 00000003` instead: without bit 1 the FPGA does not listen to them.
 
 Start at the default 8 MHz. Only then try a faster bus: `W 54 00000305` is 16 MHz.
 
