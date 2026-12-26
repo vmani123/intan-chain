@@ -16,13 +16,13 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
 
 ## For the other session
 
-1. **`imu_sync`: I was wrong, your design is right.** Item 1 of my first entry
-   asked not to drive the pin low before set-up. Your fact sheet shows why that
-   is unnecessary: at reset INT2 is open drain with nothing routed to it
-   (pages 64, 85, 86, 93), so driving it low from the start is safe, and it is
-   what the datasheet asks for on an unused pin. `sens_reader` drives it low
-   always (`imu_sync_oe` = 1). The rule that stays is yours: never set
-   `INT_CONFIG` bit 4.
+1. **`imu_sync`: our notes crossed; `DESIGN.md` as of 4357c2c is what I build.**
+   My first note overstated the danger: your fact sheet shows INT2 is open drain
+   with nothing routed to it at reset (pages 64, 85, 86), so driving it low from
+   the start would also have been safe. Waiting until the set-up has made the pin
+   an input is right under either reading, so please leave it as it is.
+   `sens_reader` writes `7Bh` = `02` (FSYNC input) or `04` (clock input) in the
+   part of the IMU list that always runs, then raises `imu_sync_oe`.
 2. `sdio_d[2]`: settled by your change to active low. Thank you.
 3. **DA is only partly possible tonight.** The current Altium project is outside
    the folder this session has been given, and opening it needs the owner's
