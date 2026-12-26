@@ -1,38 +1,38 @@
 # Power and supply currents (D6)
 
-**Interim. The final figure waits for `rev1_core` (M7).** The desktop session
-owns this file.
+The desktop session owns this file. These are Vivado 2025.2 estimates, not
+measurements, and they cover **the FPGA only**: not the headstages, the ESP module, the
+PSRAM, the card, the sensors or the losses in the regulators.
 
-These are Vivado 2025.2 estimates, not measurements.
+Design: the final board top with `rev1_core`, commit 3d3010a, `WITH_EMU` 0, 96 MHz,
+placed and routed.
 
-Design: `hdemg_rev1_top` at 58b46cf, `WITH_EMU` 0, 96 MHz, placed and routed. The
-core inside is still the old `rx_top` (2,268 LUTs as logic, 2 block RAMs), so the
-part that comes from logic will grow. It covers the FPGA only: not the headstages,
-the ESP module, the PSRAM, the card, the sensors or the losses in the regulators.
+## For the layout: what the supplies must deliver
 
-## Result
-
-| | Typical part, 25 C room | Worst part, 100 C chip |
+| Rail | Typical part, 25 C room | **Worst part, 100 C chip** |
 |---|---|---|
-| **Total** | **0.69 W** | **1.00 W** |
-| of which leakage | 0.08 W | 0.38 W |
-| VCCINT 1.0 V | 0.054 A | **0.324 A** (0.281 A of it leakage) |
-| VCCAUX 1.8 V | 0.078 A | 0.118 A |
-| VCCO 2.5 V (headstage LVDS) | **0.180 A** | 0.181 A |
-| VCCO 3.3 V | 0.002 A | 0.004 A |
-| VCCADC 1.8 V | 0.020 A | 0.030 A |
-| VCCBRAM 1.0 V | 0.001 A | 0.012 A |
+| **1.0 V core** (VCCINT + VCCBRAM) | 0.125 A | **0.41 A** (0.30 A of it leakage) |
+| 1.8 V (VCCAUX + VCCADC) | 0.098 A | 0.15 A |
+| 2.5 V (headstage LVDS) | 0.180 A | 0.18 A |
+| 3.3 V (FPGA pins only) | 0.003 A | 0.005 A |
+| **Total power** | **0.76 W** | **1.07 W** |
 
-VCCO 3.3 V looks very small because the interim core keeps the ESP bus, the
-PSRAM, the card and the sensors idle. Expect it to rise.
+- The 1.0 V figure has to be the worst case: leakage grows steeply with temperature and
+  differs from chip to chip, and the regulator must also carry the start-up surge. Take
+  a comfortable margin on top.
+- The 3.3 V figure is only what Vivado charges for the FPGA's own output stages with its
+  guess at the pins' activity. Everything else on that rail is far larger.
+- Vivado calls this "low confidence" because it guesses how often signals switch. The
+  leakage, the LVDS pads and the clock generator do not depend on that guess.
 
-Where the typical 0.69 W goes: pads 0.47 W, the clock generator 0.10 W, leakage
-0.08 W, and everything the design computes 0.04 W.
+Where the typical 0.76 W goes: pads 0.47 W, the clock generator 0.10 W, leakage 0.08 W,
+and everything the design computes about 0.11 W. The complete core adds 0.07 W to the
+interim one.
 
 ## With real switching activity
 
-The table above lets Vivado guess how often signals switch ("low confidence" in its
-own words). `fpga/vivado/power_rev1.tcl` records it in simulation instead: the board
+`fpga/vivado/power_rev1.tcl` records in simulation how often signals switch, instead of
+letting Vivado guess. So far this was done on the **interim** core (58b46cf): the board
 top in its own testbench, one headstage streaming raw at 7.8 kS/s to the ESP bus at
 8 MHz. Vivado then rates the result "medium".
 
@@ -53,7 +53,7 @@ Two thirds of the typical figure is the twelve LVDS output pairs to the four
 headstage ports. An LVDS driver draws the same current whether or not its signal
 moves, and all twelve are on although only one port is used at a time.
 
-Trial, same design with the three unselected ports switched to high impedance
+Trial on the interim core, with the three unselected ports switched to high impedance
 (`OBUFTDS`), everything else unchanged:
 
 | | All four ports driven | One port driven |
@@ -78,8 +78,7 @@ Running the clock generator's oscillator at its lowest legal speed (600 instead 
 
 ## Still to do
 
-- The same run on the real core, with the ESP bus, PSRAM, card and sensors active.
-- `power_rev1.tcl` on that build, at the 2 kS/s the board is meant for.
+- `power_rev1.tcl` on the final core.
 - A measurement on the first board.
 
 To repeat it: `build_rev1.tcl` writes `power_typ.rpt` and `power_max.rpt` into

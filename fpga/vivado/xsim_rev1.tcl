@@ -57,10 +57,10 @@ foreach mf [lsort [glob -nocomplain fpga/sim/rev1/*.f]] {
         if {[regexp {^timeout:\s*(\d+)} $line - limit]}   { continue }
         if {[regexp {^arg:\s*(.*)$} $line - a]} {
             # Only Icarus's -P<top>.<PARAM>=<value> has a counterpart here.
-            foreach {- p v} [regexp -all -inline {-P[^.\s]+\.([A-Za-z0-9_]+)=(\S+)} $a] {
+            foreach {- p v} [regexp -all -inline -- {-P[^.\s]+\.([A-Za-z0-9_]+)=(\S+)} $a] {
                 lappend defs -generic_top "$p=$v"
             }
-            foreach {- d} [regexp -all -inline {-D(\S+)} $a] { lappend defs -d $d }
+            foreach {- d} [regexp -all -inline -- {-D(\S+)} $a] { lappend defs -d $d }
             continue
         }
         if {$top eq ""} { set top $line } else { lappend files $line }
