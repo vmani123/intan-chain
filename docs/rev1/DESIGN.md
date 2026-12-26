@@ -832,6 +832,8 @@ corrected in one place.
 | FPGA reset as seen in the records | the records alone do not always show that the FPGA was reset; the PC and card software must keep data from before and after a reset apart (`CODEC.md` section 6) |
 | One backfill range | a small RANGE for old data followed by one live drop makes the range run from the old data to now, most of it already delivered; on a slow link the reader can then be overtaken. A second range for live drops would fix it. Not built |
 | Card spill with firmware that sends no ACK | "oldest data not yet acknowledged" is then the oldest data in the ring, so each spill session starts with up to 32 MB that was mostly delivered |
+| End of a spill session | the session closes a fixed time (`spill_ticks`) after the link is back, whether or not the card reader has caught up. What is not yet on the card then goes out over the link only (as backfill, as long as the ring still holds it). So the card image of a spill is not a complete copy of the outage; it is as stream_ctrl was specified, and the owner should say if the session ought to wait for the reader |
+| Settings through the core | `link_src` 2, the ring override, `psram_fast`, `xfer_fixed`, `sector_load` and `imu_clkin_en` are proven in their modules' benches and up to the module's port in `rev1_core` (`tb_rev1_core_wiring`), not as behaviour through the whole core. Try each on the first board (`BRINGUP.md`) |
 | Reset during a sensor transfer | `sens_sclk` goes high and `sens_mosi` low together, which can break the data-line rule of section 5.6 once. Not expected to matter; watch for it on the bench |
 
 **Which rates fit.** One 128-channel RAW16 record is 284 bytes; with the
