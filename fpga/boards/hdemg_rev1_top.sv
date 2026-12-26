@@ -4,7 +4,7 @@
 // Four blocks, in this order:
 //
 //   1. Clock and reset          (permanent)
-//   2. Core                     (interim: rx_top; M7 puts rev1_core here)
+//   2. Core                     (permanent: rev1_core)
 //   3. Port select and pads     (permanent)
 //   4. Lamps                    (permanent)
 //
@@ -18,9 +18,10 @@
 //   direction, so timing at the pin does not depend on placement. A headstage
 //   signal takes one clock out and one clock back; PHASE_SELECT absorbs it.
 //   Each output flip-flop serves one pad only and is never read back. All of
-//   them carry DONT_TOUCH as well as IOB: the interim core leaves many pads
-//   unused, and without it synthesis or opt_design removes a flip-flop that has
-//   no load or holds a constant, and the build's pad check then fails.
+//   them carry DONT_TOUCH as well as IOB: some pads are unused or constant
+//   (sd_cmd and sd_dat[3:1] inputs, sd_dat[2:0] outputs, sdio_d[3]), and
+//   without it synthesis or opt_design removes a flip-flop that has no load or
+//   holds a constant, and the build's pad check then fails.
 //
 // CLOCKS
 //   clk96  = u_mmcm CLKOUT0: everything.
@@ -45,7 +46,6 @@
 
 module hdemg_rev1_top #(
     parameter int BAUD     = 115_200,      // debug UART; the testbench speeds it up
-    parameter int QSPI_DIV = 6,            // ESP link clock = 96 / (2 * QSPI_DIV) MHz: 8 MHz
     parameter int LED_SEC  = 96_000_000,   // clocks in one second, for the lamps only
     parameter bit WITH_EMU = 1'b0,         // 1: on-chip emulated headstages (MODE bit 3)
     // Emulator playback memories; used only when WITH_EMU = 1
@@ -120,7 +120,7 @@ module hdemg_rev1_top #(
 
     wire arst_n = mmcm_locked & ~rst_btn;
 
-    reg [3:0] rst_sync = 4'h0;
+    (* ASYNC_REG = "TRUE" *) reg [3:0] rst_sync = 4'h0;
     always @(posedge clk96 or negedge arst_n) begin
         if (!arst_n) rst_sync <= 4'h0;
         else         rst_sync <= {rst_sync[2:0], 1'b1};
@@ -158,18 +158,17 @@ module hdemg_rev1_top #(
     wire [31:0] core_mode;               // bit3 = emulator loopback
 
     // ==================================================================
-    // 2. CORE (interim)
+    // 2. CORE (permanent)
     // ------------------------------------------------------------------
-    // INTERIM CORE: work package M7 replaces everything between these two
-    // lines with rev1_core.
+    // Everything the board does is in rev1_core; this block only names the
+    // pads. The card is used in SPI mode: sd_cmd is data out, sd_dat[0]
+    // data in, sd_dat[3] chip select, sd_dat[2:1] stay released. While the
+    // card is off (SD_CTRL bit 0 clear) all its lines are released and the
+    // board's pull-ups hold chip select high.
     // ==================================================================
-    wire [2:0] rx_led;
-    wire       link_good;
+    wire core_sd_oe;
 
-    rx_top #(
-        .BAUD(BAUD), .QSPI_DIV(QSPI_DIV), .HAS_EMU(WITH_EMU),
-        .CS_HOLD(2), .ID_VALUE(32'h1C10_0003), .SPI_DIV_RESET(3), .SPI_DIV_MIN(1)
-    ) u_core (
+    rev1_core #(.BAUD(BAUD), .HAS_EMU(WITH_EMU)) u_core (
         .clk        (clk96),
         .rst_n      (rst_n),
         .uart_rx_i  (core_uart_rx),
@@ -179,66 +178,45 @@ module hdemg_rev1_top #(
         .spi_mosi   (core_spi_mosi),
         .miso0      (core_miso0),
         .miso1      (core_miso1),
-        .esp_ready  (core_esp_ready),
-        .qspi_cs_n  (core_qspi_cs_n),
+        .port_ovr_en(core_ovr_en),
+        .port_ovr   (core_ovr_port),
+        .active_port(core_active_port),
         .qspi_sclk  (core_qspi_sclk),
+        .qspi_cs_n  (core_qspi_cs_n),
         .qspi_dq_out(core_qspi_dq),
-        .qspi_dq_oe (),                  // a constant 1; see the drive rule
-        .led        (rx_led),
-        .mode_o     (core_mode),
-        .link_good  (link_good)
+        .qspi_dq_oe (core_qspi_dq_oe),
+        .esp_ready  (core_esp_ready),
+        .sdio_d     (core_sdio_d),
+        .buf_sclk   (core_buf_clk),
+        .buf_cs_n   (core_buf_cs_n),
+        .buf_dq_out (core_buf_dq_out),
+        .buf_dq_oe  (core_buf_dq_oe),
+        .buf_dq_in  (core_buf_dq_in),
+        .sd_sclk    (core_sd_clk),
+        .sd_mosi    (core_sd_cmd_out),
+        .sd_cs_n    (core_sd_dat_out[3]),
+        .sd_oe      (core_sd_oe),
+        .sd_miso    (core_sd_dat_in[0]),
+        .sd_cd_n    (core_sd_cd_n),
+        .sens_sclk  (core_sens_sclk),
+        .sens_mosi  (core_sens_mosi),
+        .imu_cs_n   (core_imu_cs_n),
+        .mag_cs_n   (core_mag_cs_n),
+        .imu_miso   (core_imu_miso),
+        .mag_miso   (core_mag_miso),
+        .imu_int1   (core_imu_int1),
+        .mag_int    (core_mag_int),
+        .imu_sync_o (core_imu_sync_out),
+        .imu_sync_oe(core_imu_sync_oe),
+        .run_o      (core_run),
+        .link_fail  (core_link_fail),
+        .xfer_pulse (),                  // the lamp watches chip select
+        .mode_o     (core_mode)
     );
 
-    assign core_run       = rx_led[0];
-    assign core_link_fail = !core_mode[2] && !link_good;   // no sweeps in pattern mode
-
-    // Drive rule for the ESP data lines (DESIGN 5.4). Driven while the ESP is
-    // ready or a transfer runs, and for 16 clocks after: the gap between WRDMA
-    // and WR_DONE is 8 clocks, and a one-clock ready pulse must bridge the time
-    // until chip select falls. When ready rises with a transfer waiting, this
-    // gives the lines only 2 clocks before chip select, not the full bus-clock
-    // period of DESIGN 5.4; nothing samples them while chip select is high.
-    // link_tx will supply this itself, with the full period.
-    reg       rdy_s;
-    reg [4:0] hold;
-    wire      need = rdy_s || !core_qspi_cs_n;
-
-    always @(posedge clk96) begin
-        if (!rst_n) begin
-            rdy_s <= 1'b0;
-            hold  <= 5'd0;
-        end else begin
-            rdy_s <= core_esp_ready;
-            if (need)              hold <= 5'd16;
-            else if (hold != 5'd0) hold <= hold - 5'd1;
-        end
-    end
-    assign core_qspi_dq_oe = need || (hold != 5'd0);
-
-    // Everything this core does not use: idle and safe.
-    assign core_ovr_en       = 1'b0;
-    assign core_ovr_port     = 2'd0;
-    assign core_buf_clk      = 1'b0;
-    assign core_buf_cs_n     = 2'b11;
-    assign core_buf_dq_out   = 4'h0;
-    assign core_buf_dq_oe    = 1'b0;
-    assign core_sd_clk       = 1'b0;
-    assign core_sd_cmd_out   = 1'b0;
-    assign core_sd_cmd_oe    = 1'b0;
-    assign core_sd_dat_out   = 4'h0;
-    assign core_sd_dat_oe    = 4'h0;
-    assign core_sens_sclk    = 1'b1;     // the sensor bus idles high
-    assign core_sens_mosi    = 1'b0;
-    assign core_imu_cs_n     = 1'b1;
-    assign core_mag_cs_n     = 1'b1;
-    assign core_imu_sync_out = 1'b0;
-    // Released: after power-up this is the IMU's INT2 output (DESIGN 5.6), and
-    // nothing here changes that.
-    assign core_imu_sync_oe  = 1'b0;
-
-    // ==================================================================
-    // END OF INTERIM CORE
-    // ==================================================================
+    assign core_sd_cmd_oe       = core_sd_oe;
+    assign core_sd_dat_out[2:0] = 3'b000;
+    assign core_sd_dat_oe       = {core_sd_oe, 3'b000};   // dat[2:0] are never driven
 
     // ==================================================================
     // 3. PORT SELECT AND PADS (permanent)
@@ -431,7 +409,7 @@ module hdemg_rev1_top #(
         wire clk192;
         BUFG u_bufg192 (.I(clk192_unbuf), .O(clk192));
 
-        reg [3:0] rst192_sync = 4'h0;
+        (* ASYNC_REG = "TRUE" *) reg [3:0] rst192_sync = 4'h0;
         always @(posedge clk192 or negedge arst_n) begin
             if (!arst_n) rst192_sync <= 4'h0;
             else         rst192_sync <= {rst192_sync[2:0], 1'b1};

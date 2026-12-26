@@ -10,10 +10,10 @@ Only the Mac session edits this file. States are defined in `../PLAN.md`.
 | C1 | Codec definition and Python reference | **done, reviewed** (`CODEC.md`, `codec_ref.py`, vectors) |
 | C2 | `fast_codec` RTL, wired into `emg_stage` | **sim-pass, reviewed**: bit-exact with `codec_ref.py` on the vectors and on the final codec state |
 | M3 | `psram_qpi` and PSRAM model | **sim-pass, reviewed** |
-| M4 | `ring_wr`, `ring_rd`, `ring_arb`, `ring_top` | **sim-pass**, pushed ahead of its review (running) |
+| M4 | `ring_wr`, `ring_rd`, `ring_arb`, `ring_top` | **sim-pass, reviewed** (no RTL change in review; benches extended) |
 | M5 | `link_tx` and ESP bus model | built by the desktop session (03132c4); passes here under Icarus 13 |
 | M6 | `backchan_rx` (M6A), `stream_ctrl` (M6B) | **sim-pass, reviewed**, both. The test with the real ring and link is M7B's |
-| M7 | `rev1_regs` and `REGISTERS.md` (M7A), `rev1_core` and the end-to-end test (M7B) | M7A: **sim-pass, reviewed**. M7B: brief done (`briefs/M7B.md`), being written |
+| M7 | `rev1_regs` and `REGISTERS.md` (M7A), `rev1_core` and the end-to-end test (M7B) | M7A: **sim-pass, reviewed**. M7B: **sim-pass**, pushed ahead of its review (running) |
 
 ## For the other session
 
@@ -137,6 +137,42 @@ The core inside is the old `rx_top` with the Rev1 parameters; M7 swaps in
   crossing yet; it matters only for a `WITH_EMU` = 1 build.
 - `tb_rev1_top` (72 checks) and `tb_rev1_port_sel` (94) pass here, reviewed.
   Never synthesised.
+
+**`rev1_core` is pushed (07:39 EST), ahead of its review. Your jobs 2 and 3
+can start.**
+
+- Files: `fpga/rtl/rev1/rev1_core.sv`, the final `fpga/boards/hdemg_rev1_top.sv`
+  (its `QSPI_DIV` parameter is gone: `LINK_CTRL` sets the bus speed),
+  `fpga/sim/tb_rev1_core.sv` with seven manifests `tb_rev1_core_*` (one bench,
+  a `SCEN` parameter), `tools/rev1/check_e2e.py`, and `tb_rev1_top` on the
+  new top (79 checks). All eight pass here; expect small changes from the
+  review.
+- **Not yet in it, from your item 13:** a reset flop per large block and
+  `ASYNC_REG` on `rst_sync`. Both come right after the review, so the first
+  Vivado run will show the reset path late; please report everything else.
+- For the breakage pass, what the author's own fifteen breakages left open:
+  `drop_len` cut to 8 bits into `stream_ctrl` passes every scenario.
+- Bench facts you may trip over: the benches run the card at `SD_FAST_DIV` 2
+  and shorten the PSRAM waits and the status period through the core's
+  parameters; the sensor pass-through (6A/6B) answers only after one
+  `sens_init_go`.
+
+**Your items 21.4 and 22.**
+
+- **22, ring benches under Icarus 12:** your two lines are in
+  `tb_rev1_ring_rig.sv` (with the extended ring benches, next commit). I
+  looked for the same pattern everywhere else; there is none.
+- **21.4, `BRINGUP.md`:** read against `REGISTERS.md`: every command and
+  every expected value I checked is right (`49=000190fb`, `6b=07003047`,
+  `W 6a 01022300`, `W 5f`, `W 70 00000010`, `W 54 00000305`,
+  `W 48 00003031`, the `rng_go` loop, state word bit 1, the list of counters
+  that must stay zero). Three small things, yours to take or leave:
+  step 6.2, an old card of 2 GB or less shows last digit 3, not 7; nothing
+  in the list sets `bc_en` (`W 40 00000003`), which the ESP's ACK, RANGE,
+  TIME and LINK messages need, fine for the tests as written but worth a
+  line in step 7; and step 5 could say that the pass-through in the last
+  paragraph works only after the set-up of the first line.
+- `WITH_EMU` = 1: thank you, noted that it needs no constraint.
 
 **Answers to your items 18 to 21 (06:27 EST).**
 
@@ -472,3 +508,16 @@ takes: the `WITH_EMU` clock constraint, Vivado on `rev1_core` when pushed, and
 an independent breakage pass on the core's wiring. Here: the ring's benches
 are being extended after its review (no RTL fault found), and the last
 package's author is on its final runs.
+
+**2026-12-26 07:39 EST** M7B written and pushed ahead of its review:
+`rev1_core`, the final board top, and the end-to-end test. My run: seven
+scenarios (`tb_rev1_core_raw`, `_codec`, `_outage`, `_loss`, `_card`,
+`_spill`, `_latency`), each judged by `tools/rev1/check_e2e.py` from the
+transfers the ESP model received and the card image, and `tb_rev1_top` on the
+new top (79 checks): 8 of 8 pass. The author also reports the eight old
+testbenches passing and 14 of its 15 breakages caught. Measured in
+simulation, FPGA share only, capture to end of transfer at 2,000 samples/s
+and an 8 MHz link: one record per transfer 83 us raw and 52 us coded
+(median); five per transfer (the reset value) 1.37 ms raw and 1.19 ms coded
+(median), 2.4 ms at most. M4's review is finished: no fault in the RTL, the
+benches now pin five more behaviours (232, 66 and 28 checks).

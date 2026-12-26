@@ -6,14 +6,18 @@
 // of the other three ports carry the complement of the real data, so listening
 // to the wrong port cannot pass. The ESP is qspi_hd_monitor. Every shared pin
 // has a weak pull: a pin that follows it both ways is released, one that reads
-// 0 against a pull-up is driven.
+// 0 against a pull-up is driven. PSRAM and sensor models sit on the pins and are
+// switched in after the idle-pin checks, which need the pins undriven.
+// Streaming is enabled with XFER_TIMEOUT 0, so every transfer is 5 records.
 //
 //  (a) idle pins at time 0, in reset and after it; reset waits for MMCM lock;
 //      every input pad reaches its core net
-//  (b) ID and SPI_DIV registers over the UART
+//  (b) ID and SPI_DIV registers over the UART; nothing is sent before
+//      streaming is enabled; both PSRAM chips answer
 //  (c) each of the four ports: data, link check, the other three idle
 //  (d) switch: two on, none on, moved while sampling
-//  (e) ESP data lines, esp_ready, QSPI clock
+//  (e) ESP data lines, esp_ready, QSPI clock; the other pads of the core:
+//      sensors, back channel, card, imu_sync, port override
 //  (f) lamps
 //  (g) the reset button during a transfer and a sweep; it stops the clock
 //  (h) the always-on monitors
@@ -25,13 +29,13 @@
 
 module tb_rev1_top;
 
-    localparam int EXPECTED_CHECKS = 72;
+    localparam int EXPECTED_CHECKS = 79;
 
     localparam int N_CH        = 128;
     localparam int FPD         = 5;
-    localparam int HDR_BYTES   = 20;
-    localparam int FRAME_BYTES = HDR_BYTES + N_CH * 2;      // 276
-    localparam int DATA_BYTES  = FPD * FRAME_BYTES;         // 1380
+    localparam int HDR_BYTES   = 24;                        // record version 3
+    localparam int FRAME_BYTES = HDR_BYTES + N_CH * 2 + 4;  // 284, with the CRC
+    localparam int DATA_BYTES  = FPD * FRAME_BYTES;         // 1420
     localparam int MEM_SAMPLES = 256;
     localparam int MEM_DEPTH   = MEM_SAMPLES * 32;
 
@@ -80,6 +84,9 @@ module tb_rev1_top;
     wire [2:0]  led;
     wire [25:0] gpio;
 
+    reg  mem_on = 1'b0, sens_on = 1'b0;           // the models on the pins, below
+    wire s_imu_miso, s_mag_miso, s_imu_int, s_mag_int;
+
     hdemg_rev1_top #(.BAUD(BAUD), .LED_SEC(LED_SEC)) dut (
         .clk_100m(clk_100m), .rst_btn(rst_btn),
         .afe_csn_p(csn_p), .afe_csn_n(csn_n),
@@ -94,7 +101,8 @@ module tb_rev1_top;
         .sd_clk(sd_clk), .sd_cmd(sd_cmd), .sd_dat(sd_dat), .sd_cd_n(sd_cd_n),
         .sens_sclk(sens_sclk), .sens_mosi(sens_mosi),
         .imu_cs_n(imu_cs_n), .mag_cs_n(mag_cs_n),
-        .imu_miso(imu_miso), .mag_miso(mag_miso),
+        .imu_miso(sens_on ? s_imu_miso : imu_miso),
+        .mag_miso(sens_on ? s_mag_miso : mag_miso),
         .imu_int1(imu_int1), .mag_int(mag_int), .imu_sync(imu_sync),
         .uart_rx(sel_emu ? 1'b1 : uart_line), .uart_tx(uart_tx),
         .led(led), .gpio(gpio));
@@ -113,6 +121,28 @@ module tb_rev1_top;
     assign buf_io = drv ? drv_buf : 4'bzzzz;
     assign sd_dat = drv ? drv_sd  : 4'bzzzz;
     assign sd_cmd = drv ? drv_cmd : 1'bz;
+
+    // ---------------- devices on the pins ----------------
+    // Off during (a): an attached model would drive pins that must be released.
+    psram_model #(.ADDR_ALIAS(1'b1)) pm0 (
+        .ce_n(mem_on ? buf_cs_n[0] : 1'b1), .clk(mem_on ? buf_clk : 1'b0), .sio(buf_io),
+        .other_ce_n(mem_on ? buf_cs_n[1] : 1'b1));
+    psram_model #(.ADDR_ALIAS(1'b1), .ID2(8'h81)) pm1 (
+        .ce_n(mem_on ? buf_cs_n[1] : 1'b1), .clk(mem_on ? buf_clk : 1'b0), .sio(buf_io),
+        .other_ce_n(mem_on ? buf_cs_n[0] : 1'b1));
+
+    wire s_sclk  = sens_on ? sens_sclk : 1'b1;
+    wire s_mosi  = sens_on ? sens_mosi : 1'b0;
+    wire s_imucs = sens_on ? imu_cs_n : 1'b1;
+    wire s_magcs = sens_on ? mag_cs_n : 1'b1;
+    icm42688_model imu_chip (
+        .sclk(s_sclk), .mosi(s_mosi), .cs_n(s_imucs), .other_cs_n(s_magcs),
+        .miso(s_imu_miso), .int1(s_imu_int),
+        // what the pad drives, without the bench's weak pull
+        .sync_in(dut.pad_imu_sync_t ? 1'bz : dut.pad_imu_sync));
+    mmc5983_model mag_chip (
+        .sclk(s_sclk), .mosi(s_mosi), .cs_n(s_magcs), .other_cs_n(s_imucs),
+        .miso(s_mag_miso), .int_o(s_mag_int));
 
     // ---------------- pulls on the shared pins ----------------
     reg pull = 1'b1;
@@ -252,9 +282,16 @@ module tb_rev1_top;
 
     always @(negedge qspi_cs_n) if (mon_en && dq_late !== 4'h0) before_bad = before_bad + 1;
 
-    always @(posedge qspi_cs_n) begin
-        #40;
-        if (mon_en && qspi_dq !== 4'h0) gap_bad = gap_bad + 1;
+    // Only after the FIRST chip-select pulse of a transfer: after the second,
+    // link_tx releases the lines at once if the ESP is not ready (DESIGN 5.4).
+    reg gap_next = 1'b0;                     // 1: the next rise ends a second pulse
+    always @(negedge mon_en) gap_next = 1'b0;
+    always @(posedge qspi_cs_n) if (mon_en) begin
+        gap_next = ~gap_next;
+        if (gap_next) begin
+            #40;
+            if (mon_en && qspi_dq !== 4'h0) gap_bad = gap_bad + 1;
+        end
     end
 
     // The logic may leave reset only with the MMCM locked.
@@ -485,8 +522,7 @@ module tb_rev1_top;
         end
     endtask
 
-    // Every input pad the interim core ignores, against its core net: these are
-    // the nets rev1_core will use.
+    // The input pads that are not part of another check, against their core nets.
     wire [17:0] core_pins = {dut.core_sdio_d, dut.core_sd_cd_n, dut.core_imu_miso,
                              dut.core_mag_miso, dut.core_imu_int1, dut.core_mag_int,
                              dut.core_buf_dq_in, dut.core_sd_dat_in,
@@ -524,6 +560,50 @@ module tb_rev1_top;
         begin
             pull = 1'b0; #2; ok = released(0);
             pull = 1'b1; #2; ok = ok && released(0);
+        end
+    endtask
+
+    // ---------------- pieces of the new checks ----------------
+    // one back-channel byte at 115,200 baud
+    task automatic bc_put(input [7:0] b);
+        integer k;
+        begin
+            sdio_d[1] = 1'b0; #8680.6;
+            for (k = 0; k < 8; k = k + 1) begin sdio_d[1] = b[k]; #8680.6; end
+            sdio_d[1] = 1'b1; #8680.6;
+        end
+    endtask
+
+    // one register of one sensor through the pass-through; the byte read is
+    // in sens_status[23:16]
+    reg [31:0] sens_status;
+    reg [7:0]  who_imu, who_mag;
+    task automatic pass_read(input [31:0] word);
+        integer k;
+        begin
+            cmd_ok($sformatf("W 6A %08h\n", word));
+            sens_status = 32'h0800_0000;
+            for (k = 0; k < 20 && sens_status[27] !== 1'b0; k = k + 1) reg_rd("6B", sens_status);
+        end
+    endtask
+
+    // the card pins: released both ways, or driven with chip select high
+    task automatic card_pins(input bit on, output bit ok);
+        integer k;
+        reg     first;
+        begin
+            ok = 1'b1;
+            for (k = 0; k < 2; k = k + 1) begin
+                pull = k[0];
+                #100;
+                if (k == 0) first = sd_cmd;
+                // driven: the pull makes no difference
+                if (on) ok = ok && sd_dat[3] === 1'b1 && sd_cmd === first && first !== 1'bz;
+                else    ok = ok && sd_dat[3] === pull && sd_cmd === pull;
+                ok = ok && sd_dat[2:0] === {3{pull}};
+            end
+            pull = 1'b1;
+            #100;
         end
     endtask
 
@@ -604,10 +684,32 @@ module tb_rev1_top;
         chk(v === 32'd1, "SPI_DIV 0 reads back 1");
         cmd_ok("W 04 00000003\n");
 
-        // ============================================================
-        $display("\n=== (c) four ports ===");
+        // the PSRAM models join before the start-up sequence reaches them
+        mem_on  = 1'b1;
+        sens_on = 1'b1;
+        #100;
+        imu_chip.armed = 1'b1;              // the models answer only while armed
+        mag_chip.armed = 1'b1;
+
         esp_ready = 1'b1;
         cmd_ok("W 01 00003000\n");
+        base_qcs = qcs_edges;
+        cmd_ok("W 00 00000001\n");
+        #1_000_000;
+        chk(qcs_edges == base_qcs && qspi_dq === 4'h0 && pull === 1'b1,
+            "nothing sent before streaming is enabled");
+        cmd_ok("W 00 00000000\n");
+        v = 32'd0;
+        for (i = 0; i < 50 && v[1] !== 1'b1; i = i + 1) reg_rd("49", v);
+        reg_rd("4A", v2);
+        reg_rd("4B", v3);
+        chk(v[1] === 1'b1 && v2 === 32'h0080_5D9D && v3 === 32'h0081_5D9D &&
+            pm0.err_total() == 0 && pm1.err_total() == 0, "both PSRAM chips answer");
+
+        // ============================================================
+        $display("\n=== (c) four ports ===");
+        cmd_ok("W 55 00000000\n");            // no timeout: whole transfers only
+        cmd_ok("W 40 00000001\n");            // stream
         cmd_ok("W 02 00000002\n");
         for (p = 0; p < 4; p = p + 1) begin
             conn_sel  = 4'(1 << p);
@@ -717,6 +819,91 @@ module tb_rev1_top;
         cmd_ok("W 00 00000000\n");
         #2_000_000;
 
+        // ---- sensors: each model answers on its own data pin
+        // The pass-through is served once the set-up has run; with no sensor
+        // enabled that is the 4 ms of the IMU's prologue.
+        cmd_ok("W 66 00000100\n");
+        #4_500_000;
+        v = 32'd0;
+        for (i = 0; i < 100 && v[26] !== 1'b1; i = i + 1) begin
+            reg_rd("6B", v);
+            #20_000;
+        end
+        pass_read(32'h0102_7500);               // IMU WHO_AM_I
+        who_imu = sens_status[23:16];
+        pass_read(32'h0103_2F00);               // magnetometer product ID
+        who_mag = sens_status[23:16];
+        $display("    set-up %08h; IMU 75h %02h, magnetometer 2Fh %02h, model errors %0d %0d",
+                 v, who_imu, who_mag, imu_chip.errors, mag_chip.errors);
+        chk(who_imu === 8'h47 && who_mag === 8'h30 && imu_chip.errors == 0 &&
+            mag_chip.errors == 0, "sensor pins");
+        imu_chip.armed = 1'b0;              // what follows forces pin 9 and resets
+        mag_chip.armed = 1'b0;
+
+        // ---- back channel and link pin
+        sdio_d = 3'b001;
+        cmd_ok("W 40 00000003\n");
+        #200_000;
+        bc_put(8'hC3); bc_put(8'h04); bc_put(8'h01); bc_put(8'h00); bc_put(8'h6D); bc_put(8'h23);
+        #200_000;
+        reg_rd("5B", v);
+        reg_rd("42", v2);
+        sdio_d[2] = 1'b1;
+        #1000;
+        reg_rd("42", v3);
+        chk(v === 32'd1 && v2[4] === 1'b0 && v3[4] === 1'b1, "back-channel pins");
+        sdio_d = 3'b000;
+        cmd_ok("W 40 00000001\n");
+
+        // ---- card pins and card detect
+        card_pins(1'b0, ok);
+        cmd_ok("W 5F 00000001\n");
+        card_pins(1'b1, ok2);
+        ok = ok && ok2;
+        sd_cd_n = 1'b0;                        // a card goes in
+        #1_200_000;
+        reg_rd("61", v);
+        sd_cd_n = 1'b1;
+        #1_200_000;
+        reg_rd("61", v2);
+        cmd_ok("W 5F 00000003\n");            // the other polarity
+        #1_200_000;
+        reg_rd("61", v3);
+        cmd_ok("W 5F 00000000\n");
+        card_pins(1'b0, ok2);
+        chk(ok && ok2 && v[0] === 1'b1 && v2[0] === 1'b0 && v3[0] === 1'b1,
+            "card pins released until enabled, then driven");
+
+        // ---- imu_sync through its pad
+        force dut.core_imu_sync_oe = 1'b1;
+        force dut.core_imu_sync_out = 1'b0;
+        #40;
+        ok = imu_sync === 1'b0;
+        force dut.core_imu_sync_out = 1'b1;
+        pull = 1'b0;
+        #40;
+        ok = ok && imu_sync === 1'b1;
+        force dut.core_imu_sync_oe = 1'b0;
+        #40;
+        ok = ok && imu_sync === 1'b0;           // released: follows the pull
+        pull = 1'b1;
+        release dut.core_imu_sync_oe;
+        release dut.core_imu_sync_out;
+        chk(ok, "imu_sync pad");
+
+        // ---- the register replaces the switch
+        conn_sel  = 4'b0001;
+        chip_port = 2;
+        cmd_ok("W 40 00000051\n");            // port C
+        #2000;
+        note_ports;
+        run_and_check(1);
+        chk(r_missing == 0 && r_data_bad == 0 && cs_falls[2] > base_cs[2] && others_idle(2),
+            "port override from the register");
+        chip_port = 0;
+        cmd_ok("W 40 00000001\n");
+        #1000;
+
         // ============================================================
         $display("\n=== (f) lamps ===");
         @(posedge led[1]);
@@ -822,6 +1009,8 @@ module tb_rev1_top;
         mon_e_en = 1'b1;
         reg_rd("1e", v);
         chk(v[8] === 1'b1, "caps bit 8 set");
+        cmd_ok("W 55 00000000\n");
+        cmd_ok("W 40 00000001\n");
         cmd_ok("W 01 00003000\n");
         cmd_ok("W 03 00000008\n");
         $sformat(s, "W 02 %08x\n", EMU_PHASE);
@@ -854,7 +1043,7 @@ module tb_rev1_top;
     end
 
     initial begin
-        #60_000_000;
+        #90_000_000;
         if ($test$plusargs("scan")) #100_000_000;      // the scan is a manual aid
         $display("TIMEOUT");
         $fatal(1);
