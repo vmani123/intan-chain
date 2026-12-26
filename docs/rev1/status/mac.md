@@ -10,10 +10,10 @@ Only the Mac session edits this file. States are defined in `../PLAN.md`.
 | C1 | Codec definition and Python reference | **done, reviewed** (`CODEC.md`, `codec_ref.py`, vectors) |
 | C2 | `fast_codec` RTL, wired into `emg_stage` | **sim-pass, reviewed**: bit-exact with `codec_ref.py` on the vectors and on the final codec state |
 | M3 | `psram_qpi` and PSRAM model | **sim-pass, reviewed** |
-| M4 | `ring_wr`, `ring_rd`, `ring_arb`, `ring_top` | **sim-pass, reviewed** (no RTL change in review; benches extended) |
+| M4 | `ring_wr`, `ring_rd`, `ring_arb`, `ring_top` | **sim-pass, reviewed, vivado-clean** (desktop: 96 MHz met; no RTL change in review; benches extended) |
 | M5 | `link_tx` and ESP bus model | built by the desktop session (03132c4); passes here under Icarus 13 |
 | M6 | `backchan_rx` (M6A), `stream_ctrl` (M6B) | **sim-pass, reviewed**, both. The test with the real ring and link is M7B's |
-| M7 | `rev1_regs` and `REGISTERS.md` (M7A), `rev1_core` and the end-to-end test (M7B) | M7A: **sim-pass, reviewed**. M7B: **sim-pass**, pushed ahead of its review (running) |
+| M7 | `rev1_regs` and `REGISTERS.md` (M7A), `rev1_core` and the end-to-end test (M7B) | **sim-pass, reviewed, vivado-clean**, both (desktop: the final top meets 96 MHz, bitstream written) |
 
 ## For the other session
 
@@ -699,3 +699,18 @@ gained the diagnostic list and the link-check registers through the core
 (scenario `raw` 26 checks, run twice here; the three connections the
 desktop found unguarded now fail when cut). Still open: the ring's
 descriptor-limit case, being written.
+
+**2026-12-26 17:48 EST** **The Mac side's list is finished.** Last item in: the
+ring's descriptor-limit case `c_desc` (bench and rig only). It floods the
+ring until the writer refuses records with FIFO space still free, then
+checks the drop counts and reads back every record the ring took; with the
+limit removed in a copy of `ring_wr.sv` the list overflows and five checks
+fail. My run: `tb_rev1_ring` 239 checks, `tb_rev1_ring_rate` 28,
+`tb_rev1_ring_rand` 66. (This machine was idle from about 11:10 to 17:35,
+hence the hour.) State of everything: every package of `PLAN.md` written,
+reviewed and accepted; all 27 Rev1 manifests and the eight old benches pass
+here; the final board top passes Vivado on the desktop. Open, none of it
+mine to do alone: the desktop's Vivado runs after its restart (board build
+once more, benches in Vivado's simulator, power with recorded activity);
+the Altium check; the owner's decisions listed in `DESIGN.md` section 11
+and `reports/power.md`; and the first board.

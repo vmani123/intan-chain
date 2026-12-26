@@ -15,7 +15,7 @@
 
 module tb_rev1_ring;
 
-    localparam int EXPECTED_CHECKS = 232;
+    localparam int EXPECTED_CHECKS = 239;
 
     reg clk = 1'b0;
     always #5.208 clk = !clk;
@@ -718,6 +718,80 @@ module tb_rev1_ring;
         end
     endtask
 
+    // The writer's list of pending records and holes is full before the FIFO
+    // is: at 24 MHz with both readers busy, a 284-byte record that does not fit
+    // (dropped, so a hole) alternates with an empty one of 28 bytes (taken),
+    // and each pair takes two entries. The list has 128.
+    integer max_dcnt = 0;
+    always @(posedge clk)
+        if (u_two.rst_n && u_two.u_ring.u_wr.dcnt > max_dcnt)
+            max_dcnt = u_two.u_ring.u_wr.dcnt;
+
+    task c_desc;
+        integer k, lim0, drop0, taken, big, big_taken, back;
+        reg     writing;
+        begin
+            u_two.start_up(32'd0);
+            u_two.wait_ready;
+            u_two.fast = 1'b0;
+            lim0 = u_two.cov_lim; drop0 = u_two.n_drop;
+            big = 0; big_taken = 0;
+            max_dcnt = 0;
+            writing = 1'b1;
+            fork
+                begin
+                    push_n(10, 256);
+                    u_two.drain;
+                    for (k = 0; k < 1500 && u_two.cov_lim < lim0 + 8; k = k + 1) begin
+                        if (u_two.held > 2048 - 284) begin
+                            u_two.push(8'd0, 256, 0);
+                            big = big + 1;
+                            if (u_two.r_acc[u_two.nrec - 1]) big_taken = big_taken + 1;
+                        end
+                        u_two.push(8'd4, 0, 0);
+                    end
+                    u_two.drain;
+                    writing = 1'b0;
+                end
+                while (writing) begin
+                    u_two.rd_start(0, u_two.oldest_off, u_two.wr_done_off, 1'b0);
+                    u_two.rd_wait(0);
+                end
+                while (writing) begin
+                    u_two.rd_start(1, u_two.oldest_off, u_two.wr_done_off, 1'b0);
+                    u_two.rd_wait(1);
+                end
+            join
+            taken = 0;
+            for (i = 0; i < u_two.nrec; i = i + 1)
+                if (u_two.r_acc[i]) begin
+                    taken = taken + 1;
+                    x = u_two.r_off[i] + u_two.r_len[i];
+                end
+            $display("c_desc: %0d records, %0d taken, %0d refused, %0d of them with FIFO space, list up to %0d",
+                     u_two.nrec, taken, u_two.nrec - taken, u_two.cov_lim - lim0, max_dcnt);
+            chk(u_two.cov_lim > lim0, "c_desc refused by the limit");
+            chk(max_dcnt > 126 && max_dcnt <= 128, "c_desc list within 128");
+            chk(big > 0 && big_taken == 0, "c_desc long ones refused");
+            chk(u_two.ring_drops == u_two.nrec - taken &&
+                u_two.n_drop - drop0 == u_two.nrec - taken, "c_desc drop count");
+            chk(u_two.wr_done_off == x, "c_desc last one written");
+            // every taken record still in the ring, each read by its offset
+            out = u_two.n_out_a; sk = u_two.n_skip_a; lost = u_two.lost_a;
+            back = 0;
+            for (i = 0; i < u_two.nrec; i = i + 1)
+                if (u_two.r_acc[i] &&
+                    u_two.u_ring.u_wr.wr_head - u_two.r_off[i] <= 32'd8192 - 32'd512) begin
+                    u_two.rd_start(0, u_two.r_off[i], u_two.r_off[i] + 4, 1'b0);
+                    u_two.rd_wait(0);
+                    back = back + 1;
+                end
+            chk(back >= 16, "c_desc records to read back");
+            chk(u_two.n_out_a == out + back && u_two.n_skip_a == sk && u_two.lost_a == lost,
+                "c_desc every one read back");
+        end
+    endtask
+
     // The stream runs on past 2^31 bytes: first_off has to be given up after
     // one lap, or every start would jump back to it.
     task c_far;
@@ -768,6 +842,7 @@ module tb_rev1_ring;
             u_two.fast = 1'b1;
             c_stale;
             c_wrap32;
+            c_desc;
             u_two.finish_rig;
         end
     endtask

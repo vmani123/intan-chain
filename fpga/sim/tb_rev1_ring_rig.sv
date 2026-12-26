@@ -317,6 +317,7 @@ module ring_rig #(
     integer max_addr0 = 0;
 
     integer cov_drop = 0, cov_hole = 0, cov_age = 0, cov_torn = 0, cov_both = 0;
+    integer cov_lim = 0;               // refused by the descriptor limit alone
     integer cov_stop [0:15];
     integer ci;
     initial for (ci = 0; ci < 16; ci = ci + 1) cov_stop[ci] = 0;
@@ -329,7 +330,7 @@ module ring_rig #(
     reg         head_chk = 0;
     reg [31:0]  head_want = 0, done_off_q = 0, oldest_q = 0, acc_end = 0;
     integer     any_cnt = 0;
-    reg         sop_q = 0, sop_en = 0;
+    reg         sop_q = 0, sop_en = 0, sop_full = 0;
     integer     sop_held = 0, sop_len = 0;
     reg [31:0]  sop_off = 0;
     integer     sop_idx = 0;
@@ -384,15 +385,18 @@ module ring_rig #(
 
             // the admission decision of the last clock's sop
             if (sop_q) begin
+                // A drop needs a reason: ring not ready, no FIFO space, or
+                // the descriptor list at its limit. With none, it is taken.
                 if (ring_drop) begin
                     if (sop_en && sop_held + sop_len <= 2048) begin
-                        say("m_drop", v_drop); v_drop = v_drop + 1;
+                        if (sop_full) cov_lim = cov_lim + 1;
+                        else begin say("m_drop", v_drop); v_drop = v_drop + 1; end
                     end
                     if (ring_drop_off !== sop_off || ring_drop_len != sop_len) begin
                         say("m_drop fields", v_drop); v_drop = v_drop + 1;
                     end
                 end else begin
-                    if (!(sop_en && sop_held + sop_len <= 2048)) begin
+                    if (!(sop_en && sop_held + sop_len <= 2048) || sop_full) begin
                         say("m_drop missing", v_drop); v_drop = v_drop + 1;
                     end
                     held    = held + sop_len;
@@ -411,6 +415,7 @@ module ring_rig #(
                     sop_q    = 1;
                     sop_en   = ring_ready;
                     sop_held = held;
+                    sop_full = u_ring.u_wr.dcnt > 8'd126;
                     sop_len  = prs_len;
                     sop_off  = prs_off;
                     sop_idx  = (nrec - 1) % NREC;
