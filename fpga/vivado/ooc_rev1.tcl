@@ -19,6 +19,9 @@
 #   the far side. So a pass here says "leaves its neighbours half a period",
 #   which is stricter than the final build and is the point of doing it early.
 #
+#   A module with no clk port (pure logic, such as crc32_byte) has nothing to
+#   time here: only its size is reported, with "comb" for the slack.
+#
 # WHICH FILES
 #   Every .sv under fpga/rtl/rev1 and fpga/rtl/rx, plus pattern_gen. Vivado
 #   keeps only what the named top uses. A file that does not parse would stop
@@ -75,6 +78,7 @@ while {[llength $todo]} {
 foreach f $need { puts "OOC source $f"; read_verilog -sv $f }
 
 # Clock and port budgets, applied during synthesis too.
+set clocked [regexp "\\mmodule\\s+$top\\M\[^;\]*\\mclk\\M" $body($top)]
 set xdc [file join $out ooc.xdc]
 set fh [open $xdc w]
 puts $fh "create_clock -name clk -period $period \[get_ports clk\]"
@@ -82,7 +86,7 @@ puts $fh "set_input_delay  -clock clk [expr {$period/2}] \[get_ports -filter {DI
 puts $fh "set_output_delay -clock clk [expr {$period/2}] \[get_ports -filter {DIRECTION == OUT}\]"
 puts $fh "set_property HD.CLK_SRC BUFGCTRL_X0Y0 \[get_ports clk\]"
 close $fh
-read_xdc -mode out_of_context $xdc
+if {$clocked} { read_xdc -mode out_of_context $xdc }
 
 set gargs {}
 foreach g $gens { lappend gargs -generic $g }
@@ -117,6 +121,11 @@ regexp {\|\s*Slice LUTs\*?\s*\|\s*(\d+)}     $urpt - lut
 regexp {\|\s*LUT as Memory\s*\|\s*(\d+)}     $urpt - lutram
 regexp {\|\s*Slice Registers\s*\|\s*(\d+)}   $urpt - ff
 
+if {!$clocked} {
+    set result [expr {$latches > 0 || $crit > 0 ? "FAIL" : "PASS"}]
+    puts "OOC $top [join $gens ,] lut=$lut lutram=$lutram ff=$ff bram36=$bram dsp=$dsp wns=comb reg2reg=comb whs=comb latches=$latches critical=$crit $result"
+    exit [expr {$result ne "PASS"}]
+}
 set wns [get_property SLACK [get_timing_paths -quiet -delay_type max]]
 set whs [get_property SLACK [get_timing_paths -quiet -delay_type min]]
 # The same, flop to flop only: what the module itself costs.
