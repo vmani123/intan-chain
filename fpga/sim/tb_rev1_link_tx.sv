@@ -432,7 +432,7 @@ module tb_rev1_link_tx;
                 waited = waited + 1;
                 if (waited > 2_000_000) begin
                     $display("FAIL the link never went quiet");
-                    $fatal(1);
+                    $fatal(1, "tb_rev1_link_tx stops here");
                 end
                 if (busy === 1'b0 && live_todo == 0 && !live_active && bf_todo == 0 &&
                     !bf_active && cs_n === 1'b1 && esp.is_idle(0)) q = q + 1;
@@ -494,14 +494,14 @@ module tb_rev1_link_tx;
     // a broken design should not take minutes to say so
     always @(esp.errors) if (esp.errors >= 5) begin
         $display("FAIL the ESP model reported %0d breaches; giving up", esp.errors);
-        $fatal(1);
+        $fatal(1, "tb_rev1_link_tx stops here");
     end
 
     // a passing run takes about 6.1 million clocks
     initial begin : watchdog
         #(TCLK * 12_000_000.0);
         $display("FAIL global timeout");
-        $fatal(1);
+        $fatal(1, "tb_rev1_link_tx stops here");
     end
 
     initial begin
@@ -875,8 +875,8 @@ module tb_rev1_link_tx;
                  checks, errors, esp.errors, cycle);
         if (errors != 0 || checks != EXPECTED) begin
             $display("FAILED (%0d checks expected)", EXPECTED);
-            $fatal(1);
-        end else begin            // else: $fatal does not stop every simulator at once
+            $fatal(1, "tb_rev1_link_tx stops here");
+        end else begin
             $display("ALL CHECKS PASSED");
             $finish;
         end

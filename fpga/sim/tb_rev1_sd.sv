@@ -655,14 +655,14 @@ module tb_rev1_sd;
             $finish;
         end
         $display("THERE WERE FAILURES");
-        $fatal(1);
+        $fatal(1, "tb_rev1_sd stops here");
     end
 
     initial begin
         #600_000_000;
         $display("TIMEOUT");
         $display("THERE WERE FAILURES");
-        $fatal(1);
+        $fatal(1, "tb_rev1_sd stops here");
     end
 
 endmodule
