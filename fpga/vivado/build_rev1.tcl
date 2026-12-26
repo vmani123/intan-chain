@@ -43,6 +43,10 @@ if {$top eq ""} {
 set real [expr {$top ne "hdemg_rev1_pincheck_top"}]
 set name [expr {$top eq "hdemg_rev1_top" ? "hdemg_rev1" : $top}]
 set out  [file join $root fpga vivado build [expr {$top eq "hdemg_rev1_top" ? "rev1" : $top}]]
+# The variant with emulated headstages inside gets its own folder and bitstream,
+# so it can never be taken for the board's normal build.
+set emu [expr {[lsearch $gens "WITH_EMU=1*"] >= 0}]
+if {$emu} { append name _emu; append out _emu }
 file mkdir $out
 file mkdir [file join $root fpga bitstreams]
 
@@ -64,7 +68,7 @@ if {$real} {
     set mem [file join $root fpga upstream rhd2164-emulator-mem]
     set tf [open [file join $root fpga boards $top.sv] r]; set ttext [read $tf]; close $tf
     foreach {g f} {MEM_C0A chip0_A MEM_C0B chip0_B MEM_C1A chip1_A MEM_C1B chip1_B} {
-        if {[lsearch $gens "WITH_EMU=1*"] >= 0 && [regexp "\\m$g\\M" $ttext]} { lappend gens "$g=\"[file join $mem $f.mem]\"" }
+        if {$emu && [regexp "\\m$g\\M" $ttext]} { lappend gens "$g=\"[file join $mem $f.mem]\"" }
     }
 }
 read_verilog -sv [file join $root fpga boards $top.sv]

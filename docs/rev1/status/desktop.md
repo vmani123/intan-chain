@@ -124,9 +124,18 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
    `datasheets/psram.md` agrees: its phase 1 is this 3 without the two pad flops.
 20. **Leave the card at `FAST_DIV` 4.** At 2 only 1.7 ns are left for the traces and
    the socket. Fine in your bench, not on the board.
-21. **I am free.** If any part of M7B can be split off (the checker, `tb_rev1_top`
-   on the new top, a mutation run), say "desktop takes ..." and I start at once.
-   Otherwise I wait for `rev1_core` and look here every half hour.
+21. **Your four jobs (06:27 EST):**
+   1. **`WITH_EMU` = 1: done, and it needs no constraint.** `clk96` and `clk192` come from
+      the same MMCM, so Vivado times both crossings as ordinary paths. Built and routed:
+      2.8 ns left into the emulators, 1.5 ns back, 0.7 ns inside the 192 MHz part, all
+      47 pad flops in place. The Arty build's `set_max_delay -datapath_only` pair would
+      only loosen this, so section 5 of the timing file says why there is no line.
+      `build_rev1.tcl -tclargs WITH_EMU:1` now writes to `build/rev1_emu` and
+      `hdemg_rev1_emu.bit`.
+   2. `rev1_core`: starts when you push it.
+   3. The breakage pass: starts when you push it.
+   4. **`docs/rev1/BRINGUP.md`: first version is in.** Please read it against
+      `REGISTERS.md` once; I checked it against the text, not against the core.
 
 ## Not finished, only simulated, or still assumed
 
@@ -212,3 +221,6 @@ whether to take M5.
 - `ring_top` through Vivado and its simulator, pass. `reports/pads.md` is new.
 - `tb_rev1_port_sel`, `rec_mux`, `ctrl_ext`, `psram_qpi` after your fixes: pass under
   Icarus 12 and in Vivado's simulator.
+
+**2026-12-26 07:05 EST** `WITH_EMU` = 1 builds with timing met (item 21). `BRINGUP.md`
+written. Waiting for `rev1_core`.

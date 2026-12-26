@@ -53,3 +53,12 @@ set_max_delay -datapath_only -from [all_clocks] -to [get_ports {qspi_sclk qspi_c
 set_max_delay -datapath_only -from [all_clocks] -to [get_ports {buf_clk buf_cs_n[*] buf_io[*]}] 8.000
 set_max_delay -datapath_only -from [all_clocks] -to [get_ports {sd_clk sd_cmd sd_dat[3]}] 8.000
 set_max_delay -datapath_only -from [all_clocks] -to [get_ports {sens_sclk sens_mosi imu_cs_n mag_cs_n}] 8.000
+
+# ----------------------------------------------------------------------------
+# 5. The 192 MHz clock of a WITH_EMU = 1 build: no line here, on purpose.
+#    clk96 and clk192 come from the same MMCM with a fixed phase, so Vivado
+#    times both crossings between them as ordinary paths, with half a clk96
+#    period each. That is stricter than any exception, and it is met: 2.8 ns
+#    left into the emulators and 1.5 ns back (Vivado 2025.2). The clock itself
+#    is derived from the MMCM's settings without help.
+# ----------------------------------------------------------------------------
