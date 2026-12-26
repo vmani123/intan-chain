@@ -287,6 +287,10 @@ byte is then in `SENS_STAT` bits 23:16.
   access waits until set-up ends: read `SENS_STAT` until `pt_busy` is 0 first, and
   again before using `pt_rdata`.
 - (d) The magnetometer's control registers cannot be read back.
+- (e) Nothing is served before the set-up has run once after reset: an access
+  written earlier waits, with `pt_busy` at 1, until it has. With no sensor in use,
+  first write `W 66 00000100` and wait for `sens_init_done`
+  (`SENS_STAT` bit 26).
 
 ## Reading several words
 
