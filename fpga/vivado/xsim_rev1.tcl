@@ -93,6 +93,16 @@ proc run {log limit args} {
     close $lf
     return $rc
 }
+# xvlog and xelab take seconds. Once in a while one of them never comes back, on
+# any testbench, and the same command works the next time: so try three times.
+proc compile {log limit args} {
+    foreach try {1 2 3} {
+        set rc [run $log $limit {*}$args]
+        if {$rc ne "timeout"} break
+        puts "XSIM note: [lindex $args 0] gave no answer for $limit s, try $try of 3"
+    }
+    return $rc
+}
 proc on_line {ch lf} {
     global finished
     if {[gets $ch line] >= 0} { puts $lf $line } elseif {[eof $ch]} { set finished eof }
@@ -119,7 +129,7 @@ foreach t $tests {
     spit $of.vlog "-sv -nolog -i fpga/rtl/rev1 -i fpga/rtl/rx -i fpga/sim [join $vdefs { }]\n[join $files \n]"
     spit $of.elab "-nolog -O0 -debug off [join $edefs { }] work.$top -s snap_$name"
     spit $of.sim  "snap_$name -nolog -onfinish quit -onerror quit -runall\n--testplusarg \"outdir=fpga/sim/rev1/build\""
-    if {[run $log 600 xvlog -f $of.vlog] ne "0" || [run $log 900 xelab -f $of.elab] ne "0"} {
+    if {[compile $log 90 xvlog -f $of.vlog] ne "0" || [compile $log 300 xelab -f $of.elab] ne "0"} {
         set res COMPILE-FAIL
     } else {
         set rc [run $log $limit xsim -f $of.sim]

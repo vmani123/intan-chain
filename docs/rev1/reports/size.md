@@ -16,8 +16,8 @@ xc7s50csga324-2: one module on its own, placed and routed, clock 96 MHz
 
 One block RAM here is 36 Kb; 0.5 is one RAMB18. Added up
 (`emg_stage` and `rec_mux` as the joined row, `fast_codec` and `crc32_byte` being
-inside others) this is 6,483 LUTs (20 %), 7,037 flip-flops (11 %) and 7.5 block
-RAMs (10 %). The PSRAM ring is not in yet.
+inside others) this is 8,974 LUTs (28 %), 9,117 flip-flops (14 %) and 10.5 block
+RAMs (14 %).
 
 | Module | Commit | LUT | FF | BRAM | Slack ns | Inside ns | Result |
 |---|---|---|---|---|---|---|---|
@@ -29,6 +29,7 @@ RAMs (10 %). The PSRAM ring is not in yet.
 | `emg_stage` + `rec_mux` joined | 58b46cf | 1,278 (3.9 %) | 1,156 | 3.0 | 1.058 | 2.218 | pass |
 | `fast_codec` alone | 58b46cf | 853 (2.6 %) | 560 | 2.5 | 0.863 | 2.878 | pass |
 | `psram_qpi` | 5ce2161 | 202 (0.6 %) | 234 | 0 | 2.454 | 5.306 | pass |
+| `ring_top` (with `ring_wr`, `ring_rd` twice, `ring_arb`), before its review | 9550603 | 2,491 (7.6 %) | 2,080 | 3.0 | 0.116 | 2.839 | pass |
 | `backchan_rx` | abc0f1f | 140 (0.4 %) | 525 | 1.0 | 2.217 | 2.789 | pass |
 | `rev1_regs` | abc0f1f | 655 (2.0 %) | 399 | 0 | 1.816 | 7.135 | pass |
 | `stream_ctrl` | d8284ee | 1,503 (4.6 %) | 2,014, 1 DSP | 0 | **-0.597** | 2.416 | only the reset input is late, see below |
@@ -48,6 +49,11 @@ What the reviewers asked to have looked at:
   core later comes out slow.
 - `rec_mux`: the worst path is `s_req` to the enable of the sequence counters,
   not the CRC register.
+- `ring_top`: six RAMB18 (3.0 in the table): the write FIFO, three copies of the
+  boundary index and one buffer per reader. The drop list (128 x 38) goes into
+  lookup tables (104 of them). Tightest at a port: FIFO to `b_wdata`, 0.1 ns left
+  with my half-clock rule, which `psram_qpi` does not need. Tightest inside: `wp`
+  to the write of the drop list, nine levels of logic, 2.8 ns left.
 - `rev1_regs`: `ext_addr` to `ext_rdata` and `oldest_off` to `ext_rdata` are both
   comfortable; no input path is worse than the 1.8 ns in the table.
 - `stream_ctrl`: `st_due` is not among the worst paths; everything inside has

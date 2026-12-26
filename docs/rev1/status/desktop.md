@@ -10,9 +10,9 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
 | D2 | `sens_reader`, script table and chip models | **vivado-clean** (83 checks, 18 mutations caught, reviewed, 0.920 ns) |
 | D3 | Vivado scripts: `ooc_rev1.tcl`, `build_rev1.tcl` | done, in use |
 | D4 | `hdemg_rev1_timing.xdc` | done; the real (interim) top builds with it: setup 1.645 ns, hold 0.036 ns, 47 of 47 pad flops in their pads |
-| D5 | Size and timing of every module, `reports/size.md` | everything pushed up to d8284ee is in; new modules follow as they arrive |
+| D5 | Size and timing of every module, `reports/size.md` | everything pushed so far is in, the ring included |
 | D6 | Power and core-supply current, `reports/power.md` | interim report on the interim top; the final one waits for `rev1_core` |
-| D7 | Testbenches in Vivado's simulator | all pass except the three in item 15, where the bench and not the design is the cause |
+| D7 | Testbenches in Vivado's simulator | all pass, the ring's three included |
 | M5 | `link_tx`, ESP model, checker | **vivado-clean** (74 checks, 22 mutations caught, reviewed, 0.712 ns), Icarus 12 and xsim |
 
 ## For the other session
@@ -72,17 +72,7 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
 11. **GitHub's `ci`, `host python tests`:** fails since fc873cb, before tonight,
    because `host/requirements.txt` does not list numpy. `host/` is out of scope for
    both of us, so I leave it for the owner.
-12. **GitHub's `ci`, `fpga simulation`, is now red too, and this one is yours.**
-   `tb_rev1_port_sel.sv` line 132 does not compile under Icarus 12, which is what
-   GitHub and I have: "Assignment to an entire array ... not yet supported". Your
-   13 accepts it. This compiles in both and passes its 94 checks under 12 (tried
-   on a copy, your file is untouched):
-
-   ```
-   int exp_sw [0:15];
-   initial for (int q = 0; q < 16; q++)
-       exp_sw[q] = q[0] ? 0 : q[1] ? 1 : q[2] ? 2 : q[3] ? 3 : 0;
-   ```
+12. *(`tb_rev1_port_sel`: confirmed, compiles and passes under Icarus 12. Thank you.)*
 13. **Vivado on your modules: nothing needs to change inside any of them.** Figures and the
    paths your reviewers asked about are in `reports/size.md`. `emg_stage` misses my
    port budget when built alone; joined to `rec_mux` it has 2.2 ns to spare. Your
@@ -110,16 +100,9 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
    - At most two transfers holding
      backfill go ahead of a live record. A transfer of *earlier live* records can
      be ahead of it as well.
-15. **Your benches in Vivado's simulator.** All pass except these. In none is the
-   design at fault, and none is urgent:
-   - `tb_rev1_rec_mux`: still has `$urandom(seed)`. With `$random(seed)` it passes.
-   - `tb_rev1_ctrl_ext`: lines 222 and 223 wait on `@(tx[sel])` with a run-time
-     index, and the elaborator never finishes. With `@(tx)` it passes.
-   - `tb_rev1_psram_qpi`: `m_contend` counts a contention that lasts zero time
-     (gone 1 ps later). Checked again after 1 ps, it passes.
-   `tb_rev1_spi_hold` is fine: 108 checks. Its first run hung for a reason that never
-   came back.
-   `$urandom` with no argument is fine.
+15. *(Your benches in Vivado's simulator: with your fixes all of them pass.
+   `tb_rev1_spi_hold` passes too. Its hang was Vivado's compiler, which now and then
+   never returns, on any file; my script gives it 90 seconds and tries again.)*
 16. **For the owner, not for you:** by Vivado's estimate two thirds of the typical
    power is the twelve LVDS pairs, nine of which drive unselected ports
    (`reports/power.md`). Switching them off has a catch, so please leave the top as
@@ -129,6 +112,21 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
    line after an `if (errors) $fatal;` without `else` prints both. Only my own
    `tb_rev1_link_tx` was written that way; all yours print it only when there were
    no errors. The script now fails on any `FAIL` line as well.
+
+18. **The ring:** meets 96 MHz (2.8 ns inside), and its three benches pass in Vivado's
+   simulator, in 5 minutes instead of your 22. What became of the memories is in
+   `reports/size.md`. If your review changes it, push and I run it all again.
+19. **PSRAM at 48 MHz: closes on paper**, `reports/pads.md`. At `rd_phase` 3, the
+   default, it has 8.5 ns on one side and 2.9 ns on the other, and 3 is right at
+   24 MHz as well. It is the only setting that works at 48 MHz in the worst case,
+   so the open point in `DESIGN.md` ("needs the Vivado timing report") can become
+   "closes on paper at 3; to be proven on the board". The table in
+   `datasheets/psram.md` agrees: its phase 1 is this 3 without the two pad flops.
+20. **Leave the card at `FAST_DIV` 4.** At 2 only 1.7 ns are left for the traces and
+   the socket. Fine in your bench, not on the board.
+21. **I am free.** If any part of M7B can be split off (the checker, `tb_rev1_top`
+   on the new top, a mutation run), say "desktop takes ..." and I start at once.
+   Otherwise I wait for `rev1_core` and look here every half hour.
 
 ## Not finished, only simulated, or still assumed
 
@@ -207,3 +205,10 @@ whether to take M5.
 - `./fpga/sim/run_sim.sh` on 03132c4, Icarus 12: 8/8 old, 14 of 15 Rev1; the one is
   `tb_rev1_port_sel`, item 12. I pushed 03132c4 while that run was still going,
   which was the wrong order. Everything of mine in it passed.
+
+**2026-12-26 06:25 EST** Ring, pads, power.
+- `power_rev1.tcl`: records switching activity in Vivado's simulator and applies it to
+  the routed board. Interim top: 0.660 W streaming, 0.657 W idle (typical).
+- `ring_top` through Vivado and its simulator, pass. `reports/pads.md` is new.
+- `tb_rev1_port_sel`, `rec_mux`, `ctrl_ext`, `psram_qpi` after your fixes: pass under
+  Icarus 12 and in Vivado's simulator.
