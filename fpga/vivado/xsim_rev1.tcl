@@ -124,8 +124,11 @@ foreach t $tests {
     } else {
         set rc [run $log $limit xsim -f $of.sim]
         set text [slurp $log]
+        # $fatal does not stop xsim in the same instant: a bench can still go on
+        # to print its pass line, so a FAIL line counts even when that is there.
         if {$rc eq "timeout"} { set res TIMEOUT
-        } elseif {![regexp {ALL CHECKS PASSED} $text] || [regexp -line {^(Fatal|FATAL_ERROR|Error):} $text]} { set res FAIL
+        } elseif {![regexp {ALL CHECKS PASSED} $text] ||
+                  [regexp -line {^\s*(Fatal:|FATAL_ERROR|Error:|FAIL)} $text]} { set res FAIL
         } else {
             foreach p $posts {
                 regsub {^python3 } $p {python } p

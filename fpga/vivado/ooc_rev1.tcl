@@ -2,7 +2,7 @@
 # ooc_rev1.tcl -- how big is one Rev1 module, and does it make 96 MHz?
 #
 #   vivado -mode batch -nojournal -source fpga/vivado/ooc_rev1.tcl \
-#          -tclargs <module> [PARAM=value ...]
+#          -tclargs <module> [PARAM:value ...]
 #
 # Takes one module on its own ("out of context": no pins, no pad buffers),
 # synthesises, places and routes it on the board's part, and prints one line
@@ -31,9 +31,16 @@
 # Reports: fpga/vivado/build/ooc/<module>/
 # ============================================================================
 
-if {[llength $argv] < 1} { error "usage: -tclargs <module> \[PARAM=value ...\]" }
+# A colon, not an equals sign: vivado.bat on Windows splits an argument at "=",
+# and "CS_HOLD=2" would arrive as two words. Anything malformed stops the run,
+# so a parameter can never be ignored without a word.
+if {[llength $argv] < 1} { error "usage: -tclargs <module> \[PARAM:value ...\]" }
 set top  [lindex $argv 0]
-set gens [lrange $argv 1 end]
+set gens {}
+foreach a [lrange $argv 1 end] {
+    if {![regexp {^([A-Za-z_]\w*)[:=](.+)$} $a - n v]} { error "bad parameter '$a', write PARAM:value" }
+    lappend gens "$n=$v"
+}
 set root [file normalize [file join [file dirname [info script]] .. ..]]
 set out  [file join $root fpga vivado build ooc $top]
 file mkdir $out

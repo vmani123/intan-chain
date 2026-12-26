@@ -2,7 +2,7 @@
 # build_rev1.tcl -- the whole Rev1 board: size, timing, DRC, power, bitstream.
 #
 #   vivado -mode batch -nojournal -source fpga/vivado/build_rev1.tcl \
-#          [-tclargs [top=<module>] [strict=1] [PARAM=value ...]]
+#          [-tclargs [top:<module>] [strict:1] [PARAM:value ...]]
 #
 # With no argument it builds hdemg_rev1_top if that file exists and otherwise
 # hdemg_rev1_pincheck_top, so the script itself could be tried before there was
@@ -27,9 +27,14 @@ set part xc7s50csga324-2
 set top  ""
 set gens {}
 set strict 0
+# A colon, not an equals sign: vivado.bat on Windows splits an argument at "=".
 foreach a $argv {
-    if {[regexp {^top=(\S+)$} $a - t]} { set top $t } \
-    elseif {[regexp {^strict=(\d)$} $a - strict]} { } else { lappend gens $a }
+    if {![regexp {^([A-Za-z_]\w*)[:=](.+)$} $a - n v]} { error "bad argument '$a', write NAME:value" }
+    switch -- $n {
+        top     { set top $v }
+        strict  { set strict $v }
+        default { lappend gens "$n=$v" }
+    }
 }
 if {$top eq ""} {
     set top hdemg_rev1_pincheck_top
