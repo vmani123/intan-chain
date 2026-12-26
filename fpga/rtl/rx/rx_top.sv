@@ -38,6 +38,8 @@
 //   `mode_o` is MODE as written, so a board top can steer the SPI pins (bit3,
 //   loopback to an on-die emulator) without a second control path. HAS_EMU
 //   tells the host whether that loopback exists in this build.
+//   ctrl_regs' extension bus (registers 40-7F) is tied off here; rev1_core is
+//   what uses it.
 // ============================================================================
 
 `default_nettype none
@@ -51,7 +53,11 @@ module rx_top #(
     parameter int NSLOT            = 4,
     parameter int QSPI_DIV         = 2,
     parameter logic [7:0] QSPI_CMD = 8'h23,
-    parameter bit HAS_EMU          = 1'b0    // board top has an on-die emulator (MODE bit3)
+    parameter bit HAS_EMU          = 1'b0,   // board top has an on-die emulator (MODE bit3)
+    parameter int          CS_HOLD       = 1,             // to spi_master; Rev1 uses 2
+    parameter logic [31:0] ID_VALUE      = 32'h1C10_0002, // to ctrl_regs
+    parameter int          SPI_DIV_RESET = 0,             // to ctrl_regs
+    parameter int          SPI_DIV_MIN   = 0              // to ctrl_regs
 ) (
     input  wire        clk,            // 96 MHz, buffered by the board top
     input  wire        rst_n,
@@ -132,7 +138,9 @@ module rx_top #(
         .clk(clk), .rst(rst), .rx(uart_rx_i),
         .data(urx_data), .valid(urx_valid));
 
-    ctrl_regs #(.CAP_TAPS(CAP_TAPS)) u_ctrl (
+    ctrl_regs #(.CAP_TAPS(CAP_TAPS), .ID_VALUE(ID_VALUE),
+                .SPI_DIV_RESET(SPI_DIV_RESET), .SPI_DIV_MIN(SPI_DIV_MIN),
+                .EXT_EN(1'b0)) u_ctrl (
         .clk(clk), .rst(rst),
         .rx_data(urx_data), .rx_valid(urx_valid),
         .tx_data(utx_data), .tx_send(utx_send), .tx_ready(utx_ready),
@@ -153,7 +161,9 @@ module rx_top #(
         .diag_status({diag_rejected, diag_done_f, sm_diag_busy}),
         .diag_cmd_rd(diag_cmd_rd),
         .diag_res0(diag_res_rd[31:0]), .diag_res1(diag_res_rd[63:32]),
-        .diag_raw0(diag_raw0_rd), .diag_raw1(diag_raw1_rd));
+        .diag_raw0(diag_raw0_rd), .diag_raw1(diag_raw1_rd),
+        .ext_wr(), .ext_rd(), .ext_addr(), .ext_wdata(),
+        .ext_ack(1'b0), .ext_rdata(32'd0));
 
     uart_tx #(.CLK_HZ(CLK_HZ), .BAUD(BAUD)) u_utx (
         .clk(clk), .rst(rst), .data(utx_data), .send(utx_send),
@@ -185,7 +195,8 @@ module rx_top #(
     wire [63:0]         sm_wr_res;
     wire [CAP_TAPS-1:0] sm_wr_raw0, sm_wr_raw1;
 
-    spi_master #(.N_CH(N_CH), .DIAG_DEPTH(DIAG_DEPTH), .TAPS(CAP_TAPS)) u_spi (
+    spi_master #(.N_CH(N_CH), .DIAG_DEPTH(DIAG_DEPTH), .TAPS(CAP_TAPS),
+                 .CS_HOLD(CS_HOLD)) u_spi (
         .clk(clk), .rst_n(rst_n),
         .start(start && !use_pat), .phase_select(phase_select[3:0]),
         .spi_div(spi_div[3:0]),

@@ -22,11 +22,21 @@
 //   Per command, tick 0..83 at OS=4 ticks per SCLK bit (CONTRACTS.md section 6):
 //     tick <  64   16 SCLK bits. MOSI is set up on sub-tick 0, SCLK is high on
 //                  sub-ticks 2 and 3, giving two ticks of setup before the edge.
-//     tick >= 65   CS high. 19 ticks = 198 ns, over the RHD2164's 154 ns minimum.
+//     tick >= 64 + CS_HOLD   CS high: 19 ticks = 198 ns at the default, 18 =
+//                  187.5 ns at 2, both over the RHD2164's 154 ns minimum.
 //   MISO is recorded on every tick from 2 to 79 into a 78-tap window, which runs
 //   past CS rising on purpose (see miso_phase_select.sv): 78 taps is what lets
 //   all sixteen PHASE_SELECT values 0..15 read a whole word. The four channel
 //   words are emitted on ticks 80..83, after the window has closed.
+//
+// CS_HOLD:
+//
+//   SPI ticks from the last SCLK fall of a command to chip select rising.
+//   Module B's last bit goes out on that fall and the datasheet samples it at
+//   CS rising (p. 10); tCS2 is at least 20.8 ns (p. 11). One tick gives that
+//   bit half the time of every other bit, two ticks make it equal. The on-chip
+//   emulator keeps driving and hides the difference; the stop model in
+//   fpga/sim/models/ shows it. Nothing else moves with CS_HOLD.
 //
 // SPI_DIV, THE TICK ENABLE:
 //
@@ -80,7 +90,10 @@ module spi_master #(
     // Capture taps per CS cycle. A parameter only so the caller can size the
     // raw-window ports; the value is fixed by BITS, OS and the 4-bit phase
     // (TAPS_NEEDED below) and checked when the design is elaborated.
-    parameter int TAPS       = 78
+    parameter int TAPS       = 78,
+    // SPI ticks from the last SCLK fall of a command to chip select rising.
+    // 1 is the original timing. Rev1 uses 2.
+    parameter int CS_HOLD    = 1
 ) (
     input  wire                     clk,
     input  wire                     rst_n,
@@ -127,7 +140,7 @@ module spi_master #(
 
     localparam int SCLK_TICKS   = BITS * OS;                 // 64
     localparam int CMD_TICKS    = SCLK_TICKS + TAIL;         // 84
-    localparam int CS_HIGH_TICK = SCLK_TICKS + 1;            // 65
+    localparam int CS_HIGH_TICK = SCLK_TICKS + CS_HOLD;      // 65, or 66 on Rev1
     localparam int PHASE_MAX    = 15;                        // 4-bit phase_select
     localparam int TAPS_NEEDED  = PHASE_MAX + OS/2 + OS*(BITS-1) + 1;   // 78
     localparam int CAP_FIRST    = 2;                         // first tick recorded
@@ -161,6 +174,9 @@ module spi_master #(
             $fatal(1, "spi_master: TAPS=%0d, phase 0..%0d needs %0d", TAPS, PHASE_MAX, TAPS_NEEDED);
         if (EMIT_TICK + 3 != CMD_TICKS - 1)
             $fatal(1, "spi_master: the four emits must fill ticks %0d..%0d", EMIT_TICK, CMD_TICKS - 1);
+        // CS stays high for TAIL - CS_HOLD ticks; 15 is tCSOFF at SPI_DIV 0.
+        if (CS_HOLD < 1 || TAIL - CS_HOLD < 15)
+            $fatal(1, "spi_master: CS_HOLD=%0d must be 1..%0d", CS_HOLD, TAIL - 15);
     end
     // synthesis translate_on
 

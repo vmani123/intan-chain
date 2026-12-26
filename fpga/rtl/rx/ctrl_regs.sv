@@ -17,11 +17,27 @@
 // rather than from the hex decoders. One clock is invisible next to a UART
 // character, and it keeps the decode and the mux out of one timing path.
 //
-// Writable registers are 00-04 and 20-23. Writes anywhere else, read-only or
-// unknown, answer "err", as do reads of unknown addresses.
+// Writable registers here are 00-04 and 20-23. Writes anywhere else, read-only
+// or unknown, answer "err", as do reads of unknown addresses. The exception is
+// the extension bus.
+//
+// EXTENSION BUS. With EXT_EN = 1, registers 40-7F belong to another module. A
+// well-formed line there gives exactly one strobe (ext_rd or ext_wr); the other
+// module registers ext_ack and ext_rdata, and they are sampled one clock later.
+// The reply is the same as for a register here. With EXT_EN = 0 the strobes
+// never fire and 40-7F answer "err".
+//
+// SPI_DIV FLOOR. A write below SPI_DIV_MIN stores SPI_DIV_MIN. SPI_DIV = 0
+// gives 875 ns per conversion and the headstage chip needs 950 ns (tCYCLE,
+// datasheet p. 11), so a board that must never run that fast sets the floor
+// to 1.
 //
 module ctrl_regs #(
-    parameter int CAP_TAPS = 78         // raw taps per CS cycle, at most 96
+    parameter int          CAP_TAPS      = 78,            // raw taps per CS cycle, at most 96
+    parameter logic [31:0] ID_VALUE      = 32'h1C10_0002, // what register 1F reads
+    parameter int          SPI_DIV_RESET = 0,             // SPI_DIV after reset
+    parameter int          SPI_DIV_MIN   = 0,             // smaller writes store this instead
+    parameter bit          EXT_EN        = 1'b0           // 1: 40..7F go to the extension bus
 ) (
     input  wire         clk,
     input  wire         rst,            // synchronous, active high
@@ -69,14 +85,34 @@ module ctrl_regs #(
     input  wire  [31:0] diag_res0,      // 0x24
     input  wire  [31:0] diag_res1,      // 0x25
     input  wire  [CAP_TAPS-1:0] diag_raw0,  // 0x26-0x28
-    input  wire  [CAP_TAPS-1:0] diag_raw1   // 0x29-0x2B
+    input  wire  [CAP_TAPS-1:0] diag_raw1,  // 0x29-0x2B
+
+    // Extension bus: registers 40..7F, answered by another module.
+    // ext_ack and ext_rdata must be REGISTERED by that module: it sees the
+    // strobe on one clock edge and they are sampled on the next. A
+    // combinational answer, high only while the strobe is, is gone by then and
+    // reads as an error. There is no wait state.
+    output logic        ext_wr,     // one clock: write ext_wdata to ext_addr
+    output logic        ext_rd,     // one clock: read ext_addr
+    output logic [7:0]  ext_addr,   // valid with the strobe, always in 40..7F
+    output logic [31:0] ext_wdata,  // valid with ext_wr
+    input  wire         ext_ack,    // sampled on the clock after the strobe: 1 = accepted
+    input  wire  [31:0] ext_rdata   // sampled with ext_ack after a read
 );
 
     localparam int LINE_MAX   = 16;     // longest legal line is 13 bytes
     localparam int PHASE_MAX  = 15;     // 78 capture taps cover phases 0..15
     localparam int SPIDIV_MAX = 15;
     localparam int DIAG_MAX   = 64;     // command list entries
-    localparam logic [31:0] ID = 32'h1C10_0002;
+    localparam logic [31:0] SPIDIV_FLOOR = 32'(SPI_DIV_MIN);   // unsigned, as wval_q
+
+    // synthesis translate_off
+    initial begin
+        if (SPI_DIV_MIN < 0 || SPI_DIV_MIN > SPI_DIV_RESET || SPI_DIV_RESET > SPIDIV_MAX)
+            $fatal(1, "ctrl_regs: need 0 <= SPI_DIV_MIN=%0d <= SPI_DIV_RESET=%0d <= %0d",
+                   SPI_DIV_MIN, SPI_DIV_RESET, SPIDIV_MAX);
+    end
+    // synthesis translate_on
 
     function automatic logic is_hex(input logic [7:0] c);
         is_hex = (c >= "0" && c <= "9") || (c >= "a" && c <= "f")
@@ -166,7 +202,7 @@ module ctrl_regs #(
             8'h1C:   rdata = miso_edges0;
             8'h1D:   rdata = miso_edges1;
             8'h1E:   rdata = caps;
-            8'h1F:   rdata = ID;
+            8'h1F:   rdata = ID_VALUE;
             8'h20:   rdata = {26'd0, diag_ptr};
             8'h21:   rdata = {16'd0, diag_cmd_rd};
             8'h22:   rdata = {25'd0, diag_len};
@@ -191,14 +227,27 @@ module ctrl_regs #(
     logic [3:0] rlen;
     logic [3:0] tidx;
 
-    localparam logic [1:0] T_IDLE = 2'd0, T_EXEC = 2'd1, T_SEND = 2'd2, T_WAIT = 2'd3;
-    logic [1:0] tstate;
+    localparam logic [2:0] T_IDLE  = 3'd0, T_EXEC  = 3'd1, T_SEND = 3'd2, T_WAIT = 3'd3,
+                           T_EXT_W = 3'd4,      // the responder is seeing the strobe
+                           T_EXT_A = 3'd5;      // its answer is valid now
+    logic [2:0] tstate;
+
+    // Constant 0 when EXT_EN is 0.
+    wire use_ext = EXT_EN && (op_r || op_w) && (addr_q[7:6] == 2'b01);
+
+    // What the reply is built from: this module's registers, or the bus.
+    wire        from_ext = (tstate == T_EXT_A);
+    wire        rd_ok    = from_ext ? ext_ack   : raddr_ok;
+    wire        wr_ok    = from_ext ? ext_ack   : waddr_ok;
+    wire [31:0] rd_data  = from_ext ? ext_rdata : rdata;
 
     always_ff @(posedge clk) begin
         clear_counters_stb <= 1'b0;
         diag_go_stb        <= 1'b0;
         diag_cmd_we        <= 1'b0;
         tx_send            <= 1'b0;
+        ext_wr             <= 1'b0;
+        ext_rd             <= 1'b0;
         // The DIAG_CMD write lands at the old pointer on this clock; step it now.
         if (diag_cmd_we) diag_ptr <= diag_ptr + 1'b1;
         if (rst) begin
@@ -206,7 +255,7 @@ module ctrl_regs #(
             sample_period <= 32'd48000;   // 2 kS/s at 96 MHz
             phase_select  <= 32'd0;
             mode          <= 32'd0;
-            spi_div       <= 32'd0;
+            spi_div       <= 32'(SPI_DIV_RESET);
             diag_ptr      <= 6'd0;
             diag_len      <= 7'd1;
             lcnt          <= 5'd0;
@@ -216,6 +265,8 @@ module ctrl_regs #(
             rlen          <= 4'd0;
             op_r          <= 1'b0;
             op_w          <= 1'b0;
+            ext_addr      <= 8'h40;
+            ext_wdata     <= 32'd0;
         end else if (tstate == T_IDLE) begin
             if (eol) begin
                 op_r     <= !ltoolong && fmt_r;
@@ -233,18 +284,26 @@ module ctrl_regs #(
                     ltoolong <= 1'b1;
                 end
             end
-        end else if (tstate == T_EXEC) begin
+        end else if (tstate == T_EXEC && use_ext) begin
+            // Address and data change only with a strobe, so ext_addr never
+            // leaves 40..7F.
+            ext_rd    <= op_r;
+            ext_wr    <= op_w;
+            ext_addr  <= addr_q;
+            ext_wdata <= wval_q;
+            tstate    <= T_EXT_W;
+        end else if (tstate == T_EXEC || tstate == T_EXT_A) begin
             tidx   <= 4'd0;
             tstate <= T_SEND;
-            if (op_r && raddr_ok) begin
+            if (op_r && rd_ok) begin
                 resp[0] <= hex_chr(addr_q[7:4]);
                 resp[1] <= hex_chr(addr_q[3:0]);
                 resp[2] <= "=";
                 for (j = 0; j < 8; j = j + 1)
-                    resp[3+j] <= hex_chr(rdata[31-4*j -: 4]);
+                    resp[3+j] <= hex_chr(rd_data[31-4*j -: 4]);
                 resp[11] <= 8'h0A;
                 rlen     <= 4'd12;
-            end else if (op_w && waddr_ok) begin
+            end else if (op_w && wr_ok) begin
                 case (addr_q)
                     8'h00: begin
                         ctrl               <= wval_q & ~32'd2;
@@ -254,7 +313,10 @@ module ctrl_regs #(
                     // Saturate: a larger tap index would read out of range.
                     8'h02: phase_select  <= (wval_q > PHASE_MAX)  ? PHASE_MAX  : wval_q;
                     8'h03: mode          <= wval_q;
-                    8'h04: spi_div       <= (wval_q > SPIDIV_MAX) ? SPIDIV_MAX : wval_q;
+                    // Both compares are unsigned on all 32 bits.
+                    8'h04: spi_div       <= (wval_q > SPIDIV_MAX)   ? SPIDIV_MAX
+                                          : (wval_q < SPIDIV_FLOOR) ? SPIDIV_FLOOR
+                                          :                           wval_q;
                     8'h20: diag_ptr      <= (wval_q > DIAG_MAX - 1) ? 6'(DIAG_MAX - 1)
                                                                     : wval_q[5:0];
                     8'h21: begin
@@ -281,11 +343,15 @@ module ctrl_regs #(
                 tx_send <= 1'b1;
                 tstate  <= T_WAIT;
             end
-        end else begin              // T_WAIT: hold until uart_tx has taken it
+        end else if (tstate == T_EXT_W) begin
+            tstate <= T_EXT_A;
+        end else if (tstate == T_WAIT) begin    // hold until uart_tx has taken it
             if (!tx_ready) begin
                 tidx   <= tidx + 1'b1;
                 tstate <= (tidx == rlen - 1'b1) ? T_IDLE : T_SEND;
             end
+        end else begin                          // unused encodings must not hang
+            tstate <= T_IDLE;
         end
     end
 

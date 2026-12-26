@@ -95,7 +95,7 @@ unsent data once the link has been down longer than a set time.
 |---|---|---|---|
 | `hdemg_rev1_top` | `fpga/boards/` | Mac | Pins, MMCM, LVDS and tri-state buffers, pad flops, port select, optional emulators |
 | `rev1_core` | | Mac | Everything at 96 MHz with single-ended ports; simulates in Icarus with no vendor cells |
-| `spi_master` etc. | `fpga/rtl/rx/` (existing) | Mac | Reused. Two parameters added (section 9) |
+| `spi_master` etc. | `fpga/rtl/rx/` (existing) | Mac | Reused. New parameters whose defaults keep the old behaviour (section 9) |
 | `emg_stage`, `fast_codec` | | Mac | Stage one sample, compress it or pass it raw |
 | `rec_mux`, `crc32_byte` | | Mac | Wrap payloads into records: header, sequence, offset, checksum |
 | `psram_qpi` | | Mac | PSRAM bus engine: start-up, short read and write bursts |
@@ -118,13 +118,13 @@ into the PSRAM and onto the card, byte for byte the same. Little-endian.
 | 0 | 2 | `magic` | `0xA55A` |
 | 2 | 1 | `type` | 0 RAW16 · 2 COMPRESSED · 3 SENSOR · 4 TIME · 5 STATUS (1 unused) |
 | 3 | 1 | `flags` | bit0 pattern REALISTIC · bit1 codec enabled · bit2 KEYFRAME · others 0 |
-| 4 | 4 | `seq` | counter per class: RAW16 and COMPRESSED share the frame counter; each other type has its own |
+| 4 | 4 | `seq` | counter per class: RAW16 and COMPRESSED share the frame counter; SENSOR has one per device; TIME and STATUS have one each |
 | 8 | 4 | `t_cap` | 96 MHz tick when the data was captured |
 | 12 | 4 | `t_tx` | 96 MHz tick when the record entered a transfer to the ESP. **Zero in the PSRAM and on the card. Not covered by the checksum** |
 | 16 | 2 | `n_ch` | EMG: channel count (128). SENSOR: device (0 IMU, 1 magnetometer). Others: 0 |
 | 18 | 2 | `payload_len` | real payload bytes, 0–256 |
 | 20 | 4 | `offset` | stream offset of this record's byte 0, mod 2^32 |
-| 24 | P | payload | `payload_len` bytes, then zeros up to a multiple of 4 |
+| 24 | P | payload | `payload_len` bytes, then zeros up to a multiple of 4. P is `payload_len` rounded up to a multiple of 4 |
 | 24+P | 4 | `crc32` | zlib CRC-32 of bytes 0 … 24+P−1, with `t_tx` taken as zero |
 
 - Bytes 0–19 are the version-2 frame header of `CONTRACTS.md` section 1,
@@ -139,6 +139,17 @@ into the PSRAM and onto the card, byte for byte the same. Little-endian.
   `zlib.crc32` checks it. Because `t_tx` is zero when the checksum is computed
   and is only filled in as the record leaves for the ESP, the link never
   recomputes a checksum.
+- **A sample the FPGA itself drops leaves no gap in `seq`.** `rec_mux` numbers
+  the records it is given, so a sample lost to `emg_overruns` shows as a jump
+  in `t_cap` and in the `emg_overruns` field of STATUS, not in `seq`. This is
+  on purpose: a gap in `seq` means "a record was lost on the way", and the
+  decoder then has to wait for the next keyframe. A dropped sample never
+  entered the codec, so the decoder is still in step and must not wait.
+- Payload limits (256 bytes; 252 for COMPRESSED) are kept by the module that
+  produces the payload. `rec_mux` does not check them.
+- `flags` bit 1 is set on **every** EMG record while the codec is on, RAW16
+  ones included. That is how a decoder tells a raw fallback (the codec state
+  moves on) from plain raw data.
 
 Payloads:
 
@@ -148,10 +159,12 @@ Payloads:
 | COMPRESSED | Codec bitstream for one sample, at most 252 bytes (`docs/rev1/CODEC.md`, written by work package C1). A sample that does not shrink is sent RAW16 |
 | SENSOR | The bytes read from the device, in bus order, which is **high byte first** within each value (unlike the rest of the record). IMU: 14 bytes (temperature, accelerometer X Y Z, gyroscope X Y Z, each 16-bit signed). Magnetometer: 7 bytes (the top 16 bits of X, Y, Z, then one byte holding the low 2 bits of each; unsigned). `t_cap` is the tick of the data-ready edge |
 | TIME | `unix_s` u32, `ms` u16, 0 u16, `emg_seq` u32 (the frame counter when the time message arrived). `t_cap` = tick of arrival |
-| STATUS | `ack_off`, `oldest_off`, `live_drops`, `ring_drops`, `backfill_lost`, `sd_sector`, `state`: seven u32 |
+| STATUS | `ack_off`, `oldest_off`, `live_drops`, `ring_drops`, `backfill_lost`, `sd_sector`, `state`, `emg_overruns`: eight u32 |
 
 KEYFRAME: the codec's state is reset before a keyframe and the keyframe itself
 is always RAW16, so a decoder that lost records can start again at the next one.
+`docs/rev1/CODEC.md` is the bit-exact definition and wins over anything said
+about the codec here.
 
 ---
 
@@ -182,14 +195,23 @@ free; if not it ignores the record to `eop` and pulses its drop strobe.
 | Signal | Dir (source side) | Meaning |
 |---|---|---|
 | `s_req` | out | a record is ready. Held until `s_gnt` |
-| `s_type[7:0]`, `s_flags[7:0]`, `s_nch[15:0]`, `s_tcap[31:0]`, `s_plen[8:0]` | out | header fields. Stable from `s_req` until the last payload byte is taken |
+| `s_type[7:0]`, `s_flags[7:0]`, `s_nch[15:0]`, `s_tcap[31:0]`, `s_plen[8:0]` | out | header fields. Stable from `s_req` until the last payload byte is taken (with `s_plen` = 0: until `s_gnt`) |
 | `s_gnt` | in | one clock: this record is starting |
-| `s_valid`, `s_data[7:0]` | out | payload bytes, exactly `s_plen` of them, in order, after `s_gnt` |
+| `s_valid`, `s_data[7:0]` | out | payload bytes, exactly `s_plen` of them, in order. `s_valid` may already be high before `s_gnt`; no byte is taken before it |
 | `s_ready` | in | `rec_mux` takes the byte this clock (`valid && ready`) |
 
 `rec_mux` writes the header (assigning `seq` and `offset`, `t_tx` = 0), the
-payload, the zero padding and the CRC. `s_plen` = 0 is legal. A source must be
-able to wait: `rec_mux` may be busy with another record for up to 300 clocks.
+payload, the zero padding and the CRC. `s_plen` = 0 is legal.
+
+- **A source has its whole payload ready before it raises `s_req`** and then
+  gives the bytes without waiting for anything outside itself (a clock or two
+  between bytes for a memory read is fine). `rec_mux` tolerates a pause, but
+  every other source, the EMG included, waits behind it.
+- A source must be able to wait. One record takes `rec_mux` at most about 300
+  clocks, and a low-priority source can wait for several records.
+- `rec_mux` gives out `emg_seq[31:0]`, the `seq` the next EMG record will
+  get, for the TIME payload. `seq_clr` (a strobe) zeroes the sequence
+  counters; only reset zeroes the stream offset.
 
 ### 4.3 Pull record stream (`ring_rd` → `link_tx`, `ring_rd` → card)
 
@@ -232,14 +254,28 @@ session wires them in. Mac-side modules get their exact lists in
   channels 0–127 in ascending order, then offers COMPRESSED if the result is
   at most 252 bytes, otherwise RAW16.
 - Keyframe every `key_interval` frames and on the first frame after the codec
-  is enabled or counters are cleared.
-- The codec's state advances on every frame while enabled, whatever the frame
-  was sent as.
+  is enabled or counters are cleared. The keyframe sets the state from its
+  own sample and is not itself predicted.
+- The codec's state advances on every later frame while enabled, whatever the
+  frame was sent as.
 - Budget: codec pass at most 8 clocks per channel (1,024 clocks per sample).
-  The shortest sample period on Rev1 is 5,880 clocks (16.3 kS/s, `SPI_DIV` 1).
+  The shortest sample period on Rev1 is 5,882 clocks (16.3 kS/s, `SPI_DIV` 1).
 - A sample that completes while the previous one is still waiting for
-  `rec_mux` is dropped and counted (`emg_overruns`).
-- Bit-exact with `tools/rev1/codec_ref.py`, proven on committed vectors.
+  `rec_mux` is dropped and counted (`emg_overruns`). A dropped sample never
+  enters the codec and does not count towards `key_interval`.
+- Codec enable, `key_interval` and a clear of the counters take effect
+  between samples, never while one is being coded or sent.
+- Bit-exact with `tools/rev1/codec_ref.py`, proven on the committed vectors in
+  `fpga/sim/vectors/rev1/`, **including the codec state at the end**: a state
+  field one bit too narrow gives the right payloads on every vector and shows
+  only in the state.
+- The codec (work package C1, `CODEC.md`): each channel is predicted from its
+  own last value plus none, half, three quarters or all of the previous
+  channel's step in the same sample, whichever of the four has had the
+  smallest running error; the error is sent as an adaptive Golomb-Rice code.
+  No multiplier, 120 bits of state per channel. Measured on the four public
+  data sets with a keyframe every 256 samples: payload 1.31 to 1.99 times
+  smaller, mean 1.63; counting the 28 bytes every record carries, mean 1.52.
 
 ### 5.2 `psram_qpi`
 
@@ -248,7 +284,10 @@ clock by clock and every number below with its page.
 
 - Parameters: `NCHIP` = 2, `CHIP_AW` = 24 (address bits per chip),
   `BURST_MAX` = 32, `TCEM_CLKS` = 336 (3.5 µs; the part's limit is 4 µs),
-  `ID0_A` = `9Dh`, `ID0_B` = `0Dh`, `ID1` = `5Dh`, and every opcode.
+  `ID0_A` = `9Dh`, `ID0_B` = `0Dh`, `ID1` = `5Dh`, every opcode, and the
+  waits and the number of tries (`WAIT_PU_CLKS`, `WAIT_RST_CLKS`, `TRIES`,
+  `CSH_CLKS`) so a testbench can shorten them. The exact port list is in
+  `briefs/M3.md`.
 - Idle: clock low, every chip select high, data lines not driven. The
   burst-length command `C0h` is never sent (it is a toggle).
 - Start-up, always at 24 MHz, for chip 0 and then chip 1:
@@ -266,7 +305,14 @@ clock by clock and every number below with its page.
 
   Chip select is high for at least one bus-clock period after every command.
   `init_done` rises when every chip has been tried. The three ID bytes of each
-  chip go to a status register.
+  chip come out on `chip_id[24*NCHIP-1:0]` (chip k in bits `24k+23 : 24k`,
+  byte 0 lowest) and go to a status register.
+
+  There is one `dq_oe` for all four lines, so the one-line commands also
+  drive `dq[3:1]` while the command and address go out. That is harmless: the
+  chip does not drive or read those lines then. The lines are released for
+  the ID bytes. Start-up therefore never exercises `dq[2]` and `dq[3]`; the
+  ring's line test (section 5.3) does.
 - Bursts in quad mode, high nibble first, `dq[3]` the top bit of each nibble,
   outputs changing on the falling bus-clock edge: write `38h` + 24-bit address
   + data (8 + 2·`len` clocks); read `EBh` + address + 6 wait clocks with the
@@ -282,6 +328,9 @@ clock by clock and every number below with its page.
   data window. By the datasheet numbers 3 is right at 24 MHz and the first
   thing to try at 48 MHz. Chip select stays low until the last nibble has been
   sampled. Testbenches put the same two flip-flops between core and model.
+  **The register behind `rd_phase` resets to 3**: start-up reads the chip ID
+  with it before any host can write a register, and a wrong value makes good
+  chips look absent.
 - Pins: `sclk`, `cs_n[NCHIP-1:0]`, `dq_out[3:0]`, `dq_oe`, `dq_in[3:0]`.
 - The simulation model (`fpga/sim/models/psram_model.sv`, one instance per
   chip) starts in one-line mode and follows the mode commands; wraps inside
@@ -302,6 +351,18 @@ clock by clock and every number below with its page.
   chips in use) is taken from `chip_ok` when start-up finishes, can be
   overridden by a register, and only changes while streaming is stopped.
   Testbenches use `CHIP_AW` 11–15 so wrap and overwrite come in milliseconds.
+- **The substitute part is half the size.** A chip whose first ID byte is
+  `ID0_B` holds 8 MB, not 16. If any chip in use answered `ID0_B`, every chip
+  in use is treated as `2^(CHIP_AW-1)` bytes (`ring_half` = 1) and the chip is
+  picked by bit `CHIP_AW-1` of the ring address. Without this rule the ring
+  would address the small part past its end and damage its own data with no
+  sign.
+- **Line test before the ring is used.** Once `init_done` is high, and before
+  the first record is written, the ring writes an 8-byte pattern in which all
+  four data lines take both levels (`A5 5A 3C C3 0F F0 96 69`) to address 0
+  of each good chip and reads it back. A chip that fails is taken out of
+  `ring_chips` and reported in `ring_test_fail[1:0]`. Start-up alone cannot
+  see a broken `dq[2]` or `dq[3]`, because the ID read uses one line.
 - `ring_wr`: push stream in, whole-record admission into a 2,048-byte FIFO,
   written in bursts to `addr = offset mod ring size`. Publishes
   `wr_done_off`, the end of the last record completely written. Maintains the
@@ -330,7 +391,10 @@ clock by clock and every number below with its page.
   8 dummy clocks, data on 4 lines, then `WR_DONE 0x27`, then the gap), but the
   data length is the transfer's own, and bytes 12–15 of **each record** are
   replaced by the live tick as they leave. `qspi_div` is a register (default 6
-  = 8 MHz, the bench-proven speed).
+  = 8 MHz, the bench-proven speed). One transfer is therefore **two**
+  chip-select pulses, the data and then `WR_DONE`; the data lines stay driven
+  in the gap between the two, and are driven for at least one bus-clock
+  period before chip select first falls.
 - `xfer_fixed` (register bit, default 0): pad every transfer with zero bytes to
   `MAX_XFER`, for firmware that wants one length.
 - `link_en` input: when low (ESP says wireless is down) nothing is sent; live
@@ -514,7 +578,12 @@ every `status_period` ticks (0 = never).
 ## 6. Board top and port select
 
 - `conn_sel[k]` high selects port k (A = 0). The lowest-numbered switch that is
-  on wins; none on means port A. A register can override the switch.
+  on wins; none on means port A. A register can override the switch. On the
+  board each line has a 10 k pull-down and the switch closes to 3.3 V
+  (`BOARD.md`), so an open switch reads low and nothing floats.
+- The selection takes effect only while the core's chip select is high.
+  Moving the switch while sampling can still put two ports into one sample
+  and nothing marks it: change ports only while stopped.
 - Unselected ports idle: chip select high, clock low, data low.
 - Core `miso0` = the selected port's `MISO1`, `miso1` = its `MISO2`.
 - LVDS outputs and inputs through pad flip-flops (`IOB = "TRUE"`), one set per
@@ -527,13 +596,33 @@ every `status_period` ticks (0 = never).
   `gpio[25:0]` and `sdio_d[3:1]` are never driven.
 - `buf_cs_n[1:0]`: one chip select per PSRAM chip. Every PSRAM, ESP, card and
   sensor pad has one flip-flop in each direction.
+- **Pad flip-flops, exactly** (the desktop's build refuses anything else):
+  each pad has its own flop with `IOB = "TRUE"` and nothing between the flop
+  and the buffer; `buf_io` and `qspi_dq` have one output-enable flop **per
+  bit**; where the core needs to read back what a pad flop drives, it reads a
+  second copy of the flop, not the pad flop. Outputs: `afe_*` (through the
+  LVDS buffers), `qspi_sclk`, `qspi_cs_n`, `qspi_dq`, `buf_clk`, `buf_cs_n`,
+  `buf_io`, `sd_clk`, `sd_cmd`, `sd_dat[3]`, `sens_sclk`, `sens_mosi`,
+  `imu_cs_n`, `mag_cs_n`. Inputs: the headstage data lines, `buf_io`,
+  `sd_dat[0]`, `imu_miso`, `mag_miso`.
+- An input pad flop makes an asynchronous input reach a module's own two-flop
+  synchroniser one clock later. Harmless, but count it.
+- **Reset.** The button does not reset the MMCM: it only resets the logic
+  (button or MMCM not locked, synchronised to the 96 MHz clock). If the
+  button stopped the clock, pads with a synchronous reset would freeze in
+  whatever state they were in, a chip select held low for instance. Every
+  pad flop resets to its idle level (chip selects high, clocks low except
+  `sens_sclk` high, tri-state lines released), and since Vivado gives a flop
+  the same value at power-up as at reset, the pads are also idle between
+  configuration and MMCM lock.
 - Pulls set in the generated pin file: pull-down on `esp_ready`, `imu_int1`
   and `mag_int`; pull-up on `buf_io[1:0]` (the board pulls up only
   `buf_io[3:2]`), so a missing PSRAM chip reads as all ones.
 - `sd_cd_n` is taken as low = card present; a register bit inverts it,
   because the schematic does not show which way the socket's switch works.
 - LEDs, as labelled on the schematic. `led[0]` "Receiver Running": lit while
-  sampling runs, blinking at 4 Hz if the headstage link check is failing.
+  sampling runs, blinking at 4 Hz if the headstage link check is failing
+  (steady in pattern mode, where no link check runs).
   `led[1]` "FPGA Heartbeat": blinks at 1 Hz whenever the clock is locked.
   `led[2]` "QSPI Active": a stretched pulse for each transfer to the ESP.
 
@@ -545,6 +634,26 @@ The text protocol and addresses `00`–`2B` of `CONTRACTS.md` section 4 are
 unchanged. `ctrl_regs` gains a small extension bus so addresses `40`–`7F` are
 answered by `rev1_regs`; on the Arty builds the bus is tied off and those
 addresses still answer `err`. `ID` reads `0x1C10_0003` on Rev1.
+
+The extension bus (built in work package M1A; `briefs/M1A.md` section 3.2 has
+the full table). It is used only when `ctrl_regs` has `EXT_EN` = 1:
+
+| Signal | Dir (`ctrl_regs` side) | Meaning |
+|---|---|---|
+| `ext_wr` | out | one clock: write `ext_wdata` to `ext_addr` |
+| `ext_rd` | out | one clock: read `ext_addr` |
+| `ext_addr[7:0]` | out | valid with the strobe, always `40`–`7F` |
+| `ext_wdata[31:0]` | out | valid with `ext_wr` |
+| `ext_ack` | in | 1 = that address exists and the access was accepted |
+| `ext_rdata[31:0]` | in | the value read |
+
+**The answer is registered.** The responder sees the strobe on one clock edge
+and must present `ext_ack` and `ext_rdata` from flip-flops so that they are
+valid at the next edge, where `ctrl_regs` samples them; there is no wait
+state. A responder that answers in the same clock as the strobe reads as an
+error. `ext_ack` = 0 gives the same `err` answer as an unknown address:
+`rev1_regs` answers 0 for addresses it does not have and for writes to
+read-only addresses.
 
 The Rev1 map is owned by the Mac session and lives in `rev1_regs.sv` and
 `docs/rev1/REGISTERS.md` once written. Modules take settings and give status
@@ -582,6 +691,10 @@ and every item below is off by default.
   listens on all three.
 - The real-time clock chip is wired to the ESP alone, so the TIME message is
   the only way the FPGA learns the time of day.
+- **Host side, for later:** the present bring-up tool stops on Rev1. It
+  expects `ID` = `1C100002` (Rev1 reads `1C100003`), and it writes `SPI_DIV`
+  0 by default, which Rev1 stores as 1, so its read-back check fails. Neither
+  is changed in this effort.
 
 ---
 
@@ -591,9 +704,9 @@ Kept as small as possible so the Arty builds are bit-for-bit what they were.
 
 | File | Change | Default keeps old behaviour? |
 |---|---|---|
-| `fpga/rtl/rx/spi_master.sv` | parameter `CS_HOLD` (ticks from the last clock edge to chip select rising). Rev1 uses 2: the review's fix H1, which gives module B's last bit the same two ticks as every other bit. The datasheet asks for 20.8 ns there; one tick at `SPI_DIV` 1 is exactly that, two ticks is 41.7 ns. Chip select is then low for ticks 0–65 and high for 66–83 of each 84-tick command, where `CONTRACTS.md` section 6 describes 0–64 | yes, 1 |
-| `fpga/rtl/rx/ctrl_regs.sv` | extension bus for `40`–`7F`; parameters `ID_VALUE`, `SPI_DIV_RESET` and `SPI_DIV_MIN`. Rev1: minimum 1, and a write below the minimum is stored as the minimum, because `SPI_DIV` 0 gives the converters 875 ns per sample where the chip needs 950 ns (review item M1) and the host's bring-up tool writes 0 unless told otherwise. Rev1 reset value 3: the setting with a clean bench record (no errors in 20,040 sweeps); 1 is within the datasheet but showed errors on the Arty bench with two chips, so it has to be proven on the real board first. 128 channels: up to 16.3 kS/s at 1, 8.1 kS/s at 3 | yes |
-| `fpga/rtl/rx/rx_top.sv` | tie off the extension bus | yes |
+| `fpga/rtl/rx/spi_master.sv` | parameter `CS_HOLD` (ticks from the last clock edge to chip select rising). Rev1 uses 2: the review's fix H1, which gives module B's last bit the same window as every other bit (it does not add a sampling phase: with a worst-case chip and 5 ns of cable each way both modules have one good phase at `SPI_DIV` 1). The datasheet asks for 20.8 ns there; one tick at `SPI_DIV` 1 is 20.83 ns, which pin skew could use up, and two ticks is 41.7 ns. Chip select is then low for ticks 0–65 and high for 66–83 of each 84-tick command, where `CONTRACTS.md` section 6 describes 0–64 | yes, 1 |
+| `fpga/rtl/rx/ctrl_regs.sv` | extension bus for `40`–`7F` (section 7), switched on by `EXT_EN`; parameters `ID_VALUE`, `SPI_DIV_RESET` and `SPI_DIV_MIN`. Rev1: minimum 1, and a write below the minimum is stored as the minimum, because `SPI_DIV` 0 gives the converters 875 ns per sample where the chip needs 950 ns (review item M1) and the host's bring-up tool writes 0 unless told otherwise. Rev1 reset value 3: the setting with a clean bench record (no errors in 20,040 sweeps); 1 is within the datasheet but showed errors on the Arty bench with two chips, so it has to be proven on the real board first. 128 channels: up to 16.3 kS/s at 1, 8.1 kS/s at 3 | yes |
+| `fpga/rtl/rx/rx_top.sv` | parameters `CS_HOLD`, `ID_VALUE`, `SPI_DIV_RESET`, `SPI_DIV_MIN` passed down; the extension bus tied off (`EXT_EN` = 0) | yes |
 | `fpga/sim/run_sim.sh` | call `fpga/sim/run_rev1_sim.sh` at the end | adds tests only |
 | `CONTRACTS.md` | not changed. Rev1's wire format is this file | — |
 
@@ -646,6 +759,8 @@ board facts in `BOARD.md`):
 | microSD pull-ups | present on every card line |
 | ESP pins behind `sdio_d[3:1]` | IO7, IO14, IO13, each pulled up |
 | Headstage chip-select hold and conversion time | 20.8 ns and 950 ns: `CS_HOLD` 2 and `SPI_DIV` ≥ 1 are right |
+| Port-select switch | closes to 3.3 V, 10 k pull-down on each line: high = on, nothing floats |
+| Codec | defined and measured (`CODEC.md`): mean payload ratio 1.63 on the four public data sets, no multiplier |
 
 **Still open.** Each is a parameter, a register or a table entry, so it can be
 corrected in one place.
@@ -665,6 +780,9 @@ corrected in one place.
 | Headstage LVDS levels against `LVDS_25` | the RHD2164 datasheet defers to the RHD2000 series one, which has not been read |
 | Headstage sampling phase | must be scanned for each board and cable; the reset value will not suit a 1 m cable |
 | `SPI_DIV` 1 on real headstages | legal by the datasheet, not yet proven; reset value is 3 |
+| Codec ratio on this board | the public data sets rank codecs but do not predict the board's rate; channel order matters (shuffled channels: 1.51 instead of 1.64). Measure on board recordings before the format is frozen |
+| FPGA reset as seen in the records | the records alone do not always show that the FPGA was reset; the PC and card software must keep data from before and after a reset apart (`CODEC.md` section 6) |
+| Reset during a sensor transfer | `sens_sclk` goes high and `sens_mosi` low together, which can break the data-line rule of section 5.6 once. Not expected to matter; watch for it on the bench |
 
 A simulation model written from the same assumption as the design proves the
 logic, not the assumption. Say so wherever it applies.

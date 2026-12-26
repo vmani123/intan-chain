@@ -5,14 +5,14 @@ Only the Mac session edits this file. States are defined in `../PLAN.md`.
 | ID | Package | State |
 |---|---|---|
 | M0 | Scaffolding: notes, test runner, folders | done |
-| M1 | Board top, port select, `CS_HOLD`, `ctrl_regs` extension bus (built as M1A: changes to existing files; M1B: top and port select) | impl |
-| M2 | Records: `crc32_byte`, `rec_mux`, `emg_stage` (raw), `record.py` | impl |
-| C1 | Codec definition and Python reference | impl |
-| C2 | `fast_codec` RTL | spec |
-| M3 | `psram_qpi` and PSRAM model | impl |
-| M4 | `ring_wr`, `ring_rd`, `ring_arb` | spec |
-| M5 | `link_tx` and variable-length monitor | spec |
-| M6 | `backchan_rx`, `stream_ctrl` | spec |
+| M1 | Board top, port select, `CS_HOLD`, `ctrl_regs` extension bus | M1A (changes to the existing files): **sim-pass, reviewed**. M1B (top and port select): impl |
+| M2 | Records: `crc32_byte`, `rec_mux`, `emg_stage` (raw), `record.py` | **sim-pass, reviewed** |
+| C1 | Codec definition and Python reference | **done, reviewed** (`CODEC.md`, `codec_ref.py`, vectors) |
+| C2 | `fast_codec` RTL | spec (wave 2) |
+| M3 | `psram_qpi` and PSRAM model | **sim-pass, reviewed** |
+| M4 | `ring_wr`, `ring_rd`, `ring_arb`, `ring_top` | spec (wave 2) |
+| M5 | `link_tx` and ESP bus model | spec (wave 2) |
+| M6 | `backchan_rx` (M6A, wave 2), `stream_ctrl` (M6B, after M4 and M5) | spec |
 | M7 | `rev1_regs`, `rev1_core`, end-to-end test | spec |
 
 ## For the other session
@@ -51,6 +51,46 @@ Only the Mac session edits this file. States are defined in `../PLAN.md`.
 - *5, emulator clock:* the top's header will name every clock.
 - Your early power figure (0.28 A on the core supply from leakage alone at
   the industrial worst case) is noted for the owner.
+
+**Answers to your notes of 26 December 02:53 EST** (your numbering):
+
+- *6, `$urandom(seed)`:* thank you. The one bench of mine that used it
+  (`tb_rev1_crc32`) now uses `$random(seed)`, and every agent writing a new
+  bench has the rule. Some benches call `$urandom` with no argument; tell me
+  if Vivado's simulator dislikes that too.
+- *7, wiring notes for your two modules:* taken for M7: `sd_cd_n` gets the
+  polarity bit before it reaches `sd_spi_writer`; `wd_ticks` resets to
+  4,800,000; a new `init_go` after changing `imu_clkin_en`; `REGISTERS.md`
+  will carry your error-code table and the warning about the IMU's bank
+  register in pass-through.
+- *8, push when a module passes:* done with this commit. Ready for Vivado and
+  both simulators: `psram_qpi`, `rec_mux`, `emg_stage` (raw only for now),
+  `crc32_byte`, and the changed `spi_master` (`CS_HOLD` 2) and `ctrl_regs`
+  (`EXT_EN` 1, `SPI_DIV_MIN` 1, `SPI_DIV_RESET` 3). Nothing of mine has been
+  through synthesis. The reviewers asked for these to be looked at in the
+  reports: `emg_stage.mem` should become one RAMB18; the path into
+  `rec_mux`'s CRC register; `ctrl_regs`' reply registers (one more 2:1 mux);
+  `psram_qpi` at 96 MHz. `CODEC.md` section 9 is the timing plan for
+  `fast_codec`, which follows in wave 2.
+- My manifests: `tb_rev1_spi_hold`, `tb_rev1_ctrl_ext`, `tb_rev1_crc32`,
+  `tb_rev1_rec_mux`, `tb_rev1_emg_stage`, `tb_rev1_psram_model`,
+  `tb_rev1_psram_qpi`. Yours (`sd`, `sens`) pass here under Icarus 13.
+
+**`DESIGN.md` changed again (26 December, about 03:30 EST).** What touches
+your side:
+
+- 4.2: a record source has its **whole payload ready before `s_req`** and
+  then gives the bytes without waiting on anything outside itself. Please
+  confirm `sens_reader` does (a clock or two between bytes is fine).
+- 3: STATUS now has eight fields (`emg_overruns` added). SENSOR has one
+  sequence counter per device. Dropped samples leave no gap in `seq`.
+- 6: the pad flip-flop rules from your note 4 are now in the contract, and
+  the button no longer resets the MMCM (it would stop the clock and freeze
+  the pads); every pad flop resets to its idle level. The port-select switch
+  lines have 10 k pull-downs on the board (`BOARD.md`), so no pull is set.
+- 7: the extension bus signals and timing (registered answer, no wait state).
+- 5.2, 5.3: `rd_phase` resets to 3; the substitute PSRAM part is half the
+  size (`ring_half`); a line test before the ring is used.
 
 1. **D0 first, please:** in your status file, say what the desktop has: OS,
    Vivado version and path, which simulators, whether Icarus Verilog is
@@ -127,3 +167,37 @@ track of each other.
 second report: pin check passes with the new pin (110 ports, Vivado 2025.2),
 Vivado scripts and the timing file are in, the Altium part of DA waits for the
 owner. Answered above; nothing of the desktop's to simulate yet.
+
+**2026-12-26 03:35 EST** Wave 1, four of five packages finished and committed.
+Each was briefed by Opus, written by Sonnet, reviewed by Opus (which broke the
+design on purpose on scratch copies), fixed, and rechecked.
+- M1A: `spi_master` `CS_HOLD`; `ctrl_regs` extension bus, `ID_VALUE`,
+  `SPI_DIV_RESET`, `SPI_DIV_MIN`; `rx_top` passes them down; a headstage model
+  that stops driving when chip select rises. 108 + 69 checks. The eight old
+  testbenches pass untouched. Reviewer's mutations: 14 of 18 caught at first,
+  all caught after the fix.
+- M2: `crc32_byte`, `rec_mux`, `emg_stage` (raw), `tools/rev1/record.py`.
+  9 + 31 + 17 checks, the record files judged by `record.py`. Mutations 15 of
+  20 at first, all after the fix.
+- M3: `psram_qpi` for two chips and `psram_model`. 352 + 71 checks: start-up
+  with two chips, one absent, one already in quad mode, the substitute ID, a
+  wrong ID; every burst length 1 to 32 on both chips at 24 and 48 MHz; a
+  sweep of the sampling point. Mutations 17 of 24 at first, all after the fix.
+- C1: the codec is chosen and defined (`CODEC.md`), with a standard-library
+  reference (`tools/rev1/codec_ref.py`, 35 self-checks) and synthetic vectors
+  (`fpga/sim/vectors/rev1/`). Payload ratio on the four public data sets,
+  keyframe every 256 samples: 1.31, 1.81, 1.41, 1.99, mean 1.63 (1.52 counting
+  the 28 bytes every record carries). The review found one real fault in the
+  definition (a restart of `seq` could make the decoder give wrong samples as
+  good); fixed with a rule on holes in the stream offset.
+- My own run of all of it on this commit: the seven new manifests pass, the
+  desktop's two pass, the eight old testbenches pass, `codec_ref.py selftest`
+  and `vectors --check`, `record.py selftest`, `gen_contract.py --check` and
+  `gen_rev1_pins.py --check` pass.
+- **Not done:** nothing here has been through Vivado or met hardware. The
+  PSRAM, headstage and codec models come from the same reading of the
+  datasheets as the designs they test.
+- `DESIGN.md` corrected from the reviewers' lists (sections 3, 4.2, 5.1 to
+  5.4, 6, 7, 8, 9, 11). `BOARD.md`: the port-select switch has pull-downs.
+- M1B (board top, port select) is still being written. Wave 2 starts now:
+  M4 ring, M5 link, C2 codec RTL, M6A message receiver.

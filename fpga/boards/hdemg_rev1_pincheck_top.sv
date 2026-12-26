@@ -2,7 +2,7 @@
 // hdemg_rev1_pincheck_top.sv -- every pin of the Rev1 board, and nothing else.
 // ----------------------------------------------------------------------------
 // This exists so Vivado can judge hdemg_rev1_pins.xdc before the board is
-// routed: each of the 109 user nets is a port here, behind the kind of buffer
+// routed: each of the 110 user nets is a port here, behind the kind of buffer
 // the real design will use, so placement and DRC see the true direction, I/O
 // standard and differential pairing of every ball. fpga/vivado/pincheck_rev1.tcl
 // runs it and writes the verdict.

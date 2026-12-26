@@ -108,6 +108,13 @@ bridge's RXD, `FPGA_UART_RX` from its TXD, CTS tied low). The ESP has the
 enhanced port, with the two lines that reset it into its bootloader. 115200
 baud is within the standard port's range.
 
+## Port-select switch (SW6, four positions)
+
+Sheet 7, "AFE Connector Select". One side of every position goes to 3.3 V.
+The other side is the `CONN_SEL_A` to `CONN_SEL_D` line, each with its own
+10 k resistor to ground (R64 to R67). So a closed switch reads high, an open
+one reads low, and no line floats: the FPGA needs no pull on `conn_sel`.
+
 ## Lamps and buttons
 
 | Net | FPGA port | Label on the schematic |
