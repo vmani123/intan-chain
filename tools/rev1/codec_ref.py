@@ -166,7 +166,7 @@ def encode_sample(state, sample):
 
 
 def decode_sample(state, payload):
-    """Section 6 step 3: one COMPRESSED payload to a list of values.
+    """Section 6 step 4: one COMPRESSED payload to a list of values.
 
     The state moves on. On Damaged it is left part way and must not be used
     again before a keyframe.
