@@ -15,7 +15,8 @@
 //   tb_rev1_core_<SCEN>.card   the card store (SCEN 4 and 5)
 //
 // One scenario per run, one manifest per scenario:
-//   0 raw streaming from the emulators; every register group; port override
+//   0 raw streaming from the emulators; every register group; port override;
+//     the diagnostic list, run while stopped and refused while sampling
 //   1 codec on, off and on in mid-stream
 //   2 ready held low for less than the ring holds
 //   3 ready held low for longer than the ring holds
@@ -35,7 +36,7 @@ module tb_rev1_core #(
     parameter int SCEN = 0
 );
 
-    localparam int EXPECTED_CHECKS = (SCEN == 0) ? 16 : (SCEN == 5) ? 8 : 7;
+    localparam int EXPECTED_CHECKS = (SCEN == 0) ? 20 : (SCEN == 5) ? 8 : 7;
 
     localparam int BAUD    = 6_000_000;
     localparam int BC_BAUD = 3_000_000;
@@ -488,20 +489,78 @@ module tb_rev1_core #(
         end
     endtask
 
+    // ---------------- the diagnostic list (scenario 0) ----------------
+    // The list and the chip's answers are those of tb_rx_top.sv, part (e).
+    function [15:0] cmd_read(input [5:0] r);
+        cmd_read = {2'b11, r, 8'h00};
+    endfunction
+
+    // cycle i carries the answer to command i - 2, on both chips:
+    // {module B, module A}
+    task diag_answers;
+        integer k;
+        reg [31:0] want;
+        begin
+            for (k = 2; k < 6; k = k + 1) begin
+                case (k)
+                    2:       want = 32'h0049_0049;    // READ(40): 'I'
+                    3:       want = 32'h003A_0035;    // READ(59): B 58, A 53
+                    4:       want = 32'hFFA5_FFA5;    // WRITE(12): the echo
+                    default: want = 32'h00A5_00A5;    // READ(12): what was written
+                endcase
+                wr(8'h20, k);
+                expect_reg(8'h24, want);
+                expect_reg(8'h25, want);
+            end
+        end
+    endtask
+
+    task check_diag_list;
+        begin
+            wr(8'h20, 32'd0);
+            wr(8'h21, {16'd0, cmd_read(6'd40)});
+            wr(8'h21, {16'd0, cmd_read(6'd59)});
+            wr(8'h21, {16'd0, 2'b10, 6'd12, 8'hA5});  // WRITE(12, A5)
+            wr(8'h21, {16'd0, cmd_read(6'd12)});
+            wr(8'h21, {16'd0, cmd_read(6'd63)});
+            wr(8'h21, {16'd0, cmd_read(6'd63)});
+            wr(8'h22, 32'd6);
+            wr(8'h23, 32'd1);
+            poll(8'h23, 32'h3, 32'h2, 4);
+            chk(q === 32'd2, "diag list: done, not busy, not rejected");
+            ok = 1'b1;
+            diag_answers;
+            chk(ok, "diag list: the chips' answers");
+
+            // entry 0 changes, so a list that ran again would show in cycle 2
+            wr(8'h20, 32'd0);
+            wr(8'h21, {16'd0, cmd_read(6'd41)});
+        end
+    endtask
+
     // ---------------- the scenarios ----------------
     task scen_raw;
         reg [31:0] frames, over;
         begin
             wr(8'h02, 32'd2);                // PHASE_SELECT for these pads
             check_registers;
+            check_diag_list;                 // before anything samples
 
             wr(8'h01, 32'd6000);             // shorter than one sweep
             run_set(1'b1);
-            #500_000;
+            wr(8'h23, 32'd1);                // a go while sampling
+            #100_000;                        // a held list would have played
+            rd(8'h23);
+            chk(q === 32'd4, "diag go while running: rejected, not done");
+            #400_000;
             run_set(1'b0);
             rd(8'h13);
             chk(q > 32'd0, "overdue: missed starts counted");
             #200_000;
+            ok = 1'b1;
+            expect_reg(8'h23, 32'd4);        // stopping does not start it either
+            diag_answers;
+            chk(ok, "diag go while running: nothing ran");
             wr(8'h00, 32'd2);                // CTRL bit 1
             #10_000;
             rd(8'h10); frames = q;
