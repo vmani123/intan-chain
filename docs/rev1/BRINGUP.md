@@ -56,6 +56,13 @@ reset after a repair. With one bad chip the board still works with 16 MB.
 
 Set the port switch for the connector (`R 42`, last digit 0 to 3 = port A to D).
 
+**Only the selected port is driven.** The FPGA lets go of the wires of the other three to
+save current, so a headstage plugged in there sees open lines and may pick up nonsense as
+commands. Best plug in only the one you use. After every change of the switch, start again
+at step 1: the newly selected headstage may have lost its settings. If a port that is not
+selected ever causes trouble, build with the top's parameter `AFE_OFF` = 0, which keeps
+all four driven.
+
 1. `W 03 00000000`, `W 04 00000003`, `W 01 0000bb80`, `W 00 00000003`.
 2. **Find the phase.** For each `p` from 0 to f: `W 02 0000000p`, `W 00 00000003`, wait a
    second, `R 17`, `R 18`. Write down which phases give zero for both.

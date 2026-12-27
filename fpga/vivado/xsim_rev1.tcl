@@ -94,12 +94,19 @@ proc run {log limit args} {
     return $rc
 }
 # xvlog and xelab take seconds. Once in a while one of them never comes back, on
-# any testbench, and the same command works the next time: so try three times.
-proc compile {log limit args} {
+# any testbench: so try three times. The one that hung can keep files of its library
+# locked, and whoever touches the same modules then hangs too. So every testbench
+# has a library of its own, and every try a new one.
+proc compile {name log vlog elab} {
+    global of
     foreach try {1 2 3} {
-        set rc [run $log $limit {*}$args]
+        set lib w${try}_$name
+        spit $of.vlog "-work $lib $vlog"
+        spit $of.elab "-L $lib [string map [list @LIB@ $lib] $elab]"
+        set rc [run $log 90 xvlog -f $of.vlog]
+        if {$rc eq "0"} { set rc [run $log 300 xelab -f $of.elab] }
         if {$rc ne "timeout"} break
-        puts "XSIM note: [lindex $args 0] gave no answer for $limit s, try $try of 3"
+        puts "XSIM note: compiling $name gave no answer, try $try of 3"
     }
     return $rc
 }
@@ -126,10 +133,10 @@ foreach t $tests {
     # Options go through a file: the tools are .bat files on Windows, and those
     # split an argument at an equals sign.
     set of [file join fpga vivado build xsim $name.opt]
-    spit $of.vlog "-sv -nolog -i fpga/rtl/rev1 -i fpga/rtl/rx -i fpga/sim [join $vdefs { }]\n[join $files \n]"
-    spit $of.elab "-nolog -O0 -debug off [join $edefs { }] work.$top -s snap_$name"
+    set vlog "-sv -nolog -i fpga/rtl/rev1 -i fpga/rtl/rx -i fpga/sim [join $vdefs { }]\n[join $files \n]"
+    set elab "-nolog -O0 -debug off [join $edefs { }] @LIB@.$top -s snap_$name"
     spit $of.sim  "snap_$name -nolog -onfinish quit -onerror quit -runall\n--testplusarg \"outdir=fpga/sim/rev1/build\""
-    if {[compile $log 90 xvlog -f $of.vlog] ne "0" || [compile $log 300 xelab -f $of.elab] ne "0"} {
+    if {[compile $name $log $vlog $elab] ne "0"} {
         set res COMPILE-FAIL
     } else {
         set rc [run $log $limit xsim -f $of.sim]

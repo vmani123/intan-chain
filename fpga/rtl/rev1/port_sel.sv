@@ -7,6 +7,16 @@
 // chip select, clock and data; every other port sits idle (chip select high,
 // clock low, data low). All four are idle while `rst_n` is low.
 //
+// UNUSED PORTS ARE SWITCHED OFF
+//   An LVDS driver draws the same current whether or not its line moves, so
+//   `p_off[k]` tells the pads to let go of port k. It is high for every port
+//   that is neither in use nor asked for. A port that is asked for is switched
+//   on first: its lines are driven, idle, for at least one clock before its
+//   first chip select can fall. During reset no port is off: all are driven idle.
+//   A headstage that is plugged into a port that is off sees open lines and may
+//   take noise for commands. Its registers must be written again once the port
+//   is selected.
+//
 // THE CHANGE WAITS FOR CHIP SELECT
 //   `active_port` only moves at a clock edge where the core's `cs_n` is high.
 //   A change inside a command would give one chip half a command and another
@@ -48,6 +58,7 @@ module port_sel (
     output wire [3:0]  p_cs_n,
     output wire [3:0]  p_sclk,
     output wire [3:0]  p_mosi,
+    output wire [3:0]  p_off,         // 1: port k not used, let its pads go
     input  wire [3:0]  p_miso1,
     input  wire [3:0]  p_miso2,
 
@@ -80,6 +91,7 @@ module port_sel (
         assign p_cs_n[k] = on ? cs_n : 1'b1;
         assign p_sclk[k] = on ? sclk : 1'b0;
         assign p_mosi[k] = on ? mosi : 1'b0;
+        assign p_off[k]  = rst_n && (active_port != 2'(k)) && (want != 2'(k));
     end
 
     assign miso0 = p_miso1[active_port];

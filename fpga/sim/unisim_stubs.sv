@@ -96,6 +96,11 @@ module OBUFDS (input wire I, output wire O, output wire OB);
     assign OB = ~I;
 endmodule
 
+module OBUFTDS (input wire I, input wire T, output wire O, output wire OB);
+    assign O  = T ? 1'bz : I;
+    assign OB = T ? 1'bz : ~I;
+endmodule
+
 module IOBUF (input wire I, input wire T, output wire O, inout wire IO);
     assign IO = T ? 1'bz : I;
     assign O  = IO;

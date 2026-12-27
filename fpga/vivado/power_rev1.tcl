@@ -22,6 +22,8 @@
 # more: give the core's instance in the bench as scope, and as:u_core, the name
 # it has in the board top. Everything outside the core is then estimated from it.
 #   test:tb_rev1_core_card scope:/tb_rev1_core/dut as:u_core from_us:10000 len_us:3000 tag:card
+# Tried twice with that scenario: recording every signal of the core did not get
+# through even 500 us in half an hour. The board's own bench takes a minute.
 #
 # WHAT THE RESULT COVERS
 #   Signals are matched by name, and synthesis renames or removes some. Vivado

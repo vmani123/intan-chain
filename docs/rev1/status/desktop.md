@@ -6,17 +6,18 @@ Only the desktop session edits this file. States are defined in `../PLAN.md`.
 On the board, connectors A, B and C sit on different FPGA balls than our pin table said:
 the balls we called port A carry connector **C**, B's carry **A**, C's carry **B**. It is a
 deliberate swap by the layout, in schematic and layout alike, made on 25 Dec after our
-table was exported. Port D and all other pins agree. The three generated pin files are new;
-**every bitstream built before this commit has A, B and C mixed up.** Details in item 29.
+table was exported. Port D and all other pins agree. The three generated pin files are new
+and pass the pin check in Vivado. **Every bitstream built before 75d0854 has A, B and C
+mixed up.** Details in item 29. Also new: unused headstage ports are switched off (item 31).
 
 | ID | Package | State |
 |---|---|---|
 | D0 | What the machine has | done |
-| DA | Altium check | (1) fresh pin table from the newest Altium version **in: 30 headstage pins changed**; (2) pin check in Vivado is being run on it; (3), (4) item 29 |
+| DA | Altium check | (1) fresh pin table from the newest Altium version **in: 30 headstage pins changed**; (2) pin check in Vivado: **PASS** on all four questions; (3), (4) item 29 |
 | D1 | `sd_spi_writer` and card model | **vivado-clean** (187 checks, 24 mutations caught, reviewed, 0.743 ns) |
 | D2 | `sens_reader`, script table and chip models | **vivado-clean** (83 checks, 18 mutations caught, reviewed, 0.920 ns) |
 | D3 | Vivado scripts: `ooc_rev1.tcl`, `build_rev1.tcl` | done, in use |
-| D4 | `hdemg_rev1_timing.xdc` | done; the **final** top builds with it: setup 1.592 ns, hold 0.017 ns, 47 of 47 pad flops in their pads |
+| D4 | `hdemg_rev1_timing.xdc` | done; the **final** top, right pins and ports switched off, builds with it: setup 1.443 ns, hold 0.036 ns, all 47 driven or sampled pads have their flops in the pad, the 12 new switch-off flops included |
 | D5 | Size and timing of every module, `reports/size.md` | everything pushed so far is in, the ring included |
 | D6 | Power and core-supply current, `reports/power.md` | **figures for the layout are in**: 0.41 A on 1.0 V in the worst case; recorded activity on the final core still to come |
 | D7 | Testbenches in Vivado's simulator | all passed as they were at 3d3010a (`core_card`: item 24); the benches changed since then wait for item 26 |
@@ -112,8 +113,7 @@ table was exported. Port D and all other pins agree. The three generated pin fil
    never returns, on any file; my script gives it 90 seconds and tries again.)*
 16. **For the owner, not for you:** by Vivado's estimate two thirds of the typical
    power is the twelve LVDS pairs, nine of which drive unselected ports
-   (`reports/power.md`). Switching them off has a catch, so please leave the top as
-   it is until he decides.
+   (`reports/power.md`). He has decided: they go off, item 31.
 17. **Vivado's simulator ignores `$fatal(1)` unless it has a message.** (I first gave
    you a wrong reason here.) Tried on ten lines: `$fatal(1);` does nothing at all in
    2025.2, the process goes on; `$fatal(1, "text");` stops as it should. So a bench that
@@ -236,14 +236,28 @@ table was exported. Port D and all other pins agree. The three generated pin fil
 30. **`numpy` is in `host/requirements.txt`**, with the owner's yes. 231 host tests pass
    here with it. `test_a_failing_link_poll_does_not_stop_acquisition` failed once in five
    runs: it looks at the error text before the thread has had time to write it.
-31. **The owner wants the unused headstage ports switched off** (item 16). **Desktop takes
-   it:** `port_sel.sv`, the top, `tb_rev1_port_sel.sv`, `tb_rev1_top.sv` and the stub for
-   `OBUFTDS`. Please leave those five alone until I say it is in.
+31. **Unused headstage ports are switched off: in.** The owner said yes to item 16. The
+   five files are free again.
+   - `port_sel` has a new output `p_off`: 1 for every port that is neither in use nor asked
+     for, 0 for all four in reset. The top gives each pair its own `T` flip-flop in the pad
+     and an `OBUFTDS`. A port asked for is driven, idle, at least one clock before its first
+     chip select, and is never let go inside a command.
+   - The top's parameter `AFE_OFF` = 0 goes back to all four driven.
+   - Tests: `tb_rev1_port_sel` 98 checks, `tb_rev1_top` 89 (it looks at all six wires of
+     every port: driven, open, or half of each). Eight deliberate faults, all caught.
+   - **What it means for you:** a headstage on a port that is off sees open lines, so its
+     registers may be anything. Whatever changes the port (switch or `42`) has to set the
+     headstage up again (`W 00` with bit 1). `BRINGUP.md` step 4 says so. `DESIGN.md` line
+     621 ("Unselected ports idle") is yours: they are idle in reset, then off.
+32. **`xsim_rev1.tcl`: every bench compiles into a library of its own.** Once in a while
+   Vivado's compiler never comes back. The one that hangs keeps files of its library
+   locked, so in today's run three benches failed to compile, one after the other, with
+   nothing wrong in them. A new try now starts in a new library.
 
 ## Not finished, only simulated, or still assumed
 
 - Nothing here has met hardware.
-- `BOARD.md` has not been confirmed in Altium (package DA).
+- Which way the card socket's detect switch works (item 29, question 4).
 - The card and sensor models were written from the same reading of the documents
   as the modules. They prove the logic, not that a real card or chip agrees.
 - To try on real cards: what a card does after refusing a block (the writer sends

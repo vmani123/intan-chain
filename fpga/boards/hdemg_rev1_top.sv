@@ -48,6 +48,7 @@ module hdemg_rev1_top #(
     parameter int BAUD     = 115_200,      // debug UART; the testbench speeds it up
     parameter int LED_SEC  = 96_000_000,   // clocks in one second, for the lamps only
     parameter bit WITH_EMU = 1'b0,         // 1: on-chip emulated headstages (MODE bit 3)
+    parameter bit AFE_OFF  = 1'b1,         // 1: LVDS drivers of unused headstage ports off
     // Emulator playback memories; used only when WITH_EMU = 1
     parameter MEM_C0A = "chip0_A.mem",
     parameter MEM_C0B = "chip0_B.mem",
@@ -222,7 +223,7 @@ module hdemg_rev1_top #(
     // 3. PORT SELECT AND PADS (permanent)
     // ==================================================================
     wire       loopback = WITH_EMU && core_mode[3];
-    wire [3:0] p_cs_n, p_sclk, p_mosi;
+    wire [3:0] p_cs_n, p_sclk, p_mosi, p_off;
     wire       sel_miso0, sel_miso1;
     wire       emu_miso0, emu_miso1;
 
@@ -286,6 +287,7 @@ module hdemg_rev1_top #(
         .p_cs_n     (p_cs_n),
         .p_sclk     (p_sclk),
         .p_mosi     (p_mosi),
+        .p_off      (p_off),
         .p_miso1    (pad_afe_miso1),
         .p_miso2    (pad_afe_miso2),
         .active_port(core_active_port)
@@ -298,6 +300,11 @@ module hdemg_rev1_top #(
     (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_cs_n   = 4'hF;
     (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_sclk   = 4'h0;
     (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_mosi   = 4'h0;
+    // 1 = driver off. One flip-flop per pair, in its pad, or Vivado would route
+    // one to three pads and the lines of a port would switch at different times.
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_cs_t   = 4'h0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_sclk_t = 4'h0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_mosi_t = 4'h0;
     (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_qspi_cs_n  = 1'b1;
     (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg       pad_qspi_sclk  = 1'b0;
     (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_qspi_dq    = 4'h0;
@@ -324,6 +331,9 @@ module hdemg_rev1_top #(
             pad_afe_cs_n   <= 4'hF;
             pad_afe_sclk   <= 4'h0;
             pad_afe_mosi   <= 4'h0;
+            pad_afe_cs_t   <= 4'h0;        // in reset all four are driven, idle
+            pad_afe_sclk_t <= 4'h0;
+            pad_afe_mosi_t <= 4'h0;
             pad_qspi_cs_n  <= 1'b1;
             pad_qspi_sclk  <= 1'b0;
             pad_qspi_dq    <= 4'h0;
@@ -348,6 +358,9 @@ module hdemg_rev1_top #(
             pad_afe_cs_n   <= p_cs_n;
             pad_afe_sclk   <= p_sclk;
             pad_afe_mosi   <= p_mosi;
+            pad_afe_cs_t   <= AFE_OFF ? p_off : 4'h0;
+            pad_afe_sclk_t <= AFE_OFF ? p_off : 4'h0;
+            pad_afe_mosi_t <= AFE_OFF ? p_off : 4'h0;
             pad_qspi_cs_n  <= core_qspi_cs_n;
             pad_qspi_sclk  <= core_qspi_sclk;
             pad_qspi_dq    <= core_qspi_dq;
@@ -373,9 +386,9 @@ module hdemg_rev1_top #(
 
     // ---- buffers ----
     for (genvar p = 0; p < 4; p++) begin : g_afe
-        OBUFDS u_csn  (.I(pad_afe_cs_n[p]), .O(afe_csn_p[p]),  .OB(afe_csn_n[p]));
-        OBUFDS u_sclk (.I(pad_afe_sclk[p]), .O(afe_sclk_p[p]), .OB(afe_sclk_n[p]));
-        OBUFDS u_mosi (.I(pad_afe_mosi[p]), .O(afe_mosi_p[p]), .OB(afe_mosi_n[p]));
+        OBUFTDS u_csn  (.T(pad_afe_cs_t[p]),   .I(pad_afe_cs_n[p]), .O(afe_csn_p[p]),  .OB(afe_csn_n[p]));
+        OBUFTDS u_sclk (.T(pad_afe_sclk_t[p]), .I(pad_afe_sclk[p]), .O(afe_sclk_p[p]), .OB(afe_sclk_n[p]));
+        OBUFTDS u_mosi (.T(pad_afe_mosi_t[p]), .I(pad_afe_mosi[p]), .O(afe_mosi_p[p]), .OB(afe_mosi_n[p]));
         IBUFDS u_miso1 (.I(afe_miso1_p[p]), .IB(afe_miso1_n[p]), .O(afe_miso1_i[p]));
         IBUFDS u_miso2 (.I(afe_miso2_p[p]), .IB(afe_miso2_n[p]), .O(afe_miso2_i[p]));
     end

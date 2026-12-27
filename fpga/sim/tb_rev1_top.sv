@@ -30,7 +30,7 @@
 
 module tb_rev1_top;
 
-    localparam int EXPECTED_CHECKS = 80;
+    localparam int EXPECTED_CHECKS = 89;
 
     localparam int N_CH        = 128;
     localparam int FPD         = 5;
@@ -75,7 +75,23 @@ module tb_rev1_top;
     reg        uart_line = 1'b1;
     reg        sel_emu  = 1'b0;            // step (i): talk to the second board
 
+    // As the headstage cable has them (w_...): z where the driver is off. The
+    // checks below read an open line as idle, so "idle" means "nothing moves"
+    // whether the port is driven or off; port_on and port_off tell the two apart.
+    wire [3:0]  w_csn_p, w_csn_n, w_sclk_p, w_sclk_n, w_mosi_p, w_mosi_n;
     wire [3:0]  csn_p, csn_n, sclk_p, sclk_n, mosi_p, mosi_n;
+    wire [3:0]  port_on, port_off;           // all six lines driven / all six open
+    for (genvar k = 0; k < 4; k++) begin : g_line
+        wire [5:0] w = {w_csn_p[k], w_csn_n[k], w_sclk_p[k], w_sclk_n[k], w_mosi_p[k], w_mosi_n[k]};
+        assign csn_p[k]  = w_csn_p[k]  === 1'bz ? 1'b1 : w_csn_p[k];
+        assign csn_n[k]  = w_csn_n[k]  === 1'bz ? 1'b0 : w_csn_n[k];
+        assign sclk_p[k] = w_sclk_p[k] === 1'bz ? 1'b0 : w_sclk_p[k];
+        assign sclk_n[k] = w_sclk_n[k] === 1'bz ? 1'b1 : w_sclk_n[k];
+        assign mosi_p[k] = w_mosi_p[k] === 1'bz ? 1'b0 : w_mosi_p[k];
+        assign mosi_n[k] = w_mosi_n[k] === 1'bz ? 1'b1 : w_mosi_n[k];
+        assign port_off[k] = w === 6'bzzzzzz;
+        assign port_on[k]  = (^w) !== 1'bx;
+    end
     wire [3:0]  miso1_p, miso2_p;
     wire        qspi_sclk, qspi_cs_n;
     wire [3:0]  qspi_dq, buf_io, sd_dat;
@@ -90,9 +106,9 @@ module tb_rev1_top;
 
     hdemg_rev1_top #(.BAUD(BAUD), .LED_SEC(LED_SEC)) dut (
         .clk_100m(clk_100m), .rst_btn(rst_btn),
-        .afe_csn_p(csn_p), .afe_csn_n(csn_n),
-        .afe_sclk_p(sclk_p), .afe_sclk_n(sclk_n),
-        .afe_mosi_p(mosi_p), .afe_mosi_n(mosi_n),
+        .afe_csn_p(w_csn_p), .afe_csn_n(w_csn_n),
+        .afe_sclk_p(w_sclk_p), .afe_sclk_n(w_sclk_n),
+        .afe_mosi_p(w_mosi_p), .afe_mosi_n(w_mosi_n),
         .afe_miso1_p(miso1_p), .afe_miso1_n(~miso1_p),
         .afe_miso2_p(miso2_p), .afe_miso2_n(~miso2_p),
         .conn_sel(conn_sel),
@@ -261,6 +277,19 @@ module tb_rev1_top;
     always @(qspi_cs_n) qcs_edges = qcs_edges + 1;
     always @(qspi_sclk) qsclk_edges = qsclk_edges + 1;
     always @(ecsn_p or esclk_p or emosi_p) emu_port_edges = emu_port_edges + 1;
+
+    // ---------------- drivers going on and off ----------------
+    integer lead_bad = 0, cut_bad = 0, ons_seen = 0;
+    for (genvar k = 0; k < 4; k++) begin : g_drv
+        real t_on = 0.0;
+        reg  last = 1'b1;                    // chip select when last driven
+        always @(posedge port_on[k]) begin t_on = $realtime; ons_seen = ons_seen + 1; end
+        // at least one clock of idle before the first command
+        always @(negedge csn_p[k]) if ($realtime - t_on < 10.4) lead_bad = lead_bad + 1;
+        always @(w_csn_p[k]) if (w_csn_p[k] === 1'bz) begin
+            if (last !== 1'b1) cut_bad = cut_bad + 1;
+        end else last = w_csn_p[k];
+    end
 
     // ---------------- always-on monitors (off while the button is held) ----
     integer multi_bad = 0, pair_bad = 0, cmd_bad = 0, width_bad = 0;
@@ -668,6 +697,7 @@ module tb_rev1_top;
         chk(ok, "idle at time 0");
         #500 check_idle(ok);
         chk(ok, "idle in reset");
+        chk(port_on === 4'hF, "in reset all four ports are driven");
         chk(led === 3'b000, "lamps dark in reset");
         // Released early: the MMCM locks 1000 ns later, and until then only
         // the lock holds reset.
@@ -680,6 +710,7 @@ module tb_rev1_top;
         emu_rst_n = 1'b1;
         #1000 check_idle(ok);
         chk(ok, "idle after reset");
+        chk(port_on === 4'b0001 && port_off === 4'b1110, "then only port A is on");
         ok = 1'b1;
         for (i = 0; i < 32; i = i + 1) begin
             {sdio_d, imu_miso, mag_miso, imu_int1, mag_int, sd_cd_n} = 8'($urandom);
@@ -750,6 +781,8 @@ module tb_rev1_top;
             n = cs_falls[p] - base_cs[p];
             chk(n > 0 && (n % 35) == 0, $sformatf("port %0d: carried the traffic", p));
             chk(others_idle(p), $sformatf("port %0d: the others idle", p));
+            chk(port_on === 4'(1 << p) && port_off === ~4'(1 << p),
+                $sformatf("port %0d: the others switched off", p));
         end
 
         // ============================================================
@@ -1009,6 +1042,7 @@ module tb_rev1_top;
         ok = ok && ok2;
         #2000 check_idle(ok2);
         chk(ok && ok2, "button: pads idle at once");
+        chk(port_on === 4'hF, "button: all four ports driven");
         chk(led === 3'b000, "button: lamps dark");
         base_falls = clk96_edges;
         #1000;
@@ -1026,6 +1060,8 @@ module tb_rev1_top;
         $display("\n=== (h) monitors ===");
         chk(unlocked_run == 0, "never out of reset without MMCM lock");
         chk(multi_bad == 0, "only one port selected");
+        chk(lead_bad == 0 && ons_seen > 8, "a port is driven before its first command");
+        chk(cut_bad == 0, "no port switched off inside a command");
         chk(pair_bad == 0, "pairs are complementary");
         chk(cmd_bad == 0 && cmds_seen > 1000, "whole commands only");
         chk(width_bad == 0 && cmds_seen > 1000, "chip select low for 66 ticks");
@@ -1061,8 +1097,8 @@ module tb_rev1_top;
         run_and_check(2);
         chk(r_missing == 0 && r_frames_bad == 0 && r_data_bad == 0 && r_step_bad == 0,
             "emulator: all 128 channels");
-        chk(emu_port_edges == base_falls && ecsn_p === 4'hF && esclk_p === 4'h0 &&
-            emosi_p === 4'h0, "emulator: four ports idle");
+        chk(emu_port_edges == base_falls && ecsn_p === 4'bzzz1 && esclk_p === 4'bzzz0 &&
+            emosi_p === 4'bzzz0, "emulator: port A idle, the others off");
 
         if ($test$plusargs("scan")) begin
             for (q = 0; q < 16; q = q + 1) begin

@@ -12,7 +12,7 @@
 
 module tb_rev1_port_sel;
 
-    localparam int EXPECTED_CHECKS = 94;
+    localparam int EXPECTED_CHECKS = 98;
 
     integer checks = 0;
     integer errors = 0;
@@ -38,19 +38,23 @@ module tb_rev1_port_sel;
     reg  [3:0] p_miso1  = 4'h0, p_miso2 = 4'h0;
 
     wire       miso0, miso1;
-    wire [3:0] p_cs_n, p_sclk, p_mosi;
+    wire [3:0] p_cs_n, p_sclk, p_mosi, p_off;
     wire [1:0] active_port;
 
     port_sel dut (
         .clk(clk), .rst_n(rst_n), .conn_sel(conn_sel),
         .ovr_en(ovr_en), .ovr_port(ovr_port),
         .cs_n(cs_n), .sclk(sclk), .mosi(mosi), .miso0(miso0), .miso1(miso1),
-        .p_cs_n(p_cs_n), .p_sclk(p_sclk), .p_mosi(p_mosi),
+        .p_cs_n(p_cs_n), .p_sclk(p_sclk), .p_mosi(p_mosi), .p_off(p_off),
         .p_miso1(p_miso1), .p_miso2(p_miso2), .active_port(active_port));
 
     // ---------------- monitors ----------------
     integer moved_bad = 0;       // active_port changed at an edge with cs_n low
     integer multi_bad = 0;       // two port chip selects low at once
+    integer lead_bad  = 0;       // chip select low on a port that was off a clock ago
+    integer off_low   = 0;       // chip select low on a port that is off now
+    reg [3:0] off_d   = 4'h0;
+    always @(posedge clk) off_d <= p_off;       // as the pad flip-flop sees it
 
     always @(posedge clk) begin : mon_moved
         reg       cs_b, rst_b;
@@ -65,6 +69,8 @@ module tb_rev1_port_sel;
         #4;
         if ((3'(!p_cs_n[0]) + 3'(!p_cs_n[1]) + 3'(!p_cs_n[2]) + 3'(!p_cs_n[3])) > 3'd1)
             multi_bad = multi_bad + 1;
+        if ((~p_cs_n & p_off) != 4'h0) off_low  = off_low + 1;
+        if ((~p_cs_n & off_d) != 4'h0) lead_bad = lead_bad + 1;
     end
 
     // ---------------- helpers ----------------
@@ -84,7 +90,7 @@ module tb_rev1_port_sel;
     task automatic routed_to(input integer k, output bit ok);
         integer v, j;
         begin
-            ok = (active_port === 2'(k));
+            ok = (active_port === 2'(k)) && (p_off === ~(4'b0001 << k));
             for (v = 0; v < 8; v = v + 1) begin
                 {cs_n, sclk, mosi} = 3'(v);
                 #2;
@@ -148,6 +154,7 @@ module tb_rev1_port_sel;
         step(3);
         chk(p_cs_n === 4'hF && p_sclk === 4'h0 && p_mosi === 4'h0 &&
             active_port === 2'd0, "reset idles every port");
+        chk(p_off === 4'h0, "reset: no port is off");
         cs_n = 1'b1;
         conn_sel = 4'h0;
         rst_n = 1'b1;
@@ -219,6 +226,8 @@ module tb_rev1_port_sel;
         settle;
         cs_n = 1'b0;
         conn_sel = 4'b0100;
+        step(5);
+        chk(p_off === 4'b1010, "both ports on while the change waits");
         ok = 1'b1;
         repeat (50) begin step(1); if (active_port !== 2'd0) ok = 1'b0; end
         cs_n = 1'b1;
@@ -269,6 +278,9 @@ module tb_rev1_port_sel;
                              p_mosi[j] !== 1'b0) begin
                     bad = bad + 1;
                 end
+                if (p_off[j] !== (rst_n && m_ap != 2'(j) &&
+                                  (ovr_en ? ovr_port : lowest(m_s2)) != 2'(j)))
+                    bad = bad + 1;
             end
             step(1);
         end
@@ -276,6 +288,8 @@ module tb_rev1_port_sel;
 
         chk(moved_bad == 0, "never moved while selected");
         chk(multi_bad == 0, "at most one port active");
+        chk(off_low == 0, "never selected while off");
+        chk(lead_bad == 0, "on for a clock before chip select falls");
 
         $display("\n=== %0d error(s) over %0d checks ===", errors, checks);
         if (errors == 0 && checks == EXPECTED_CHECKS) begin
