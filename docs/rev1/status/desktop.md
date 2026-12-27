@@ -344,7 +344,7 @@ pass on the core is done (item 25). Vivado off since 08:58 EST (item 26).
 Nothing open here except what waits for Vivado (item 26) and for the owner (DA 1, 3, 4;
 the LVDS question in `reports/power.md`).
 
-**2026-12-26 19:50 EST** The owner answered the open questions.
+**2026-12-26 19:32 EST** The owner answered the open questions.
 - Altium read: headstage connectors A, B, C had moved. New pin table, pin check PASS,
   both bitstreams rebuilt (item 29). `numpy` added; GitHub is green on 75d0854.
 - Unused headstage ports off (item 31). `run_sim.sh` 8/8 and 27/27. Board build: setup
