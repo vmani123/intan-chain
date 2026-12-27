@@ -70,7 +70,9 @@ What the reviewers asked to have looked at:
 
 | Commit | LUT | FF | BRAM | Setup ns | Hold ns | Pad flops | Result |
 |---|---|---|---|---|---|---|---|
-| **3d3010a, the final top with `rev1_core`** | **10,060 (31 %)** | **11,738 (18 %)** | **10.5 (14 %)** | **1.592** | 0.017 | 47 of 47 in their pads | **pass, bitstream written** |
+| **ffc3d07, right headstage pins, unused ports off** | **10,077 (31 %)** | **11,738 (18 %)** | **10.5 (14 %)** | **1.443** | 0.036 | 47 of 47 in their pads | **pass, bitstream written** |
+| ffc3d07, `WITH_EMU` 1 | 10,484 (32 %) | 12,435 (19 %) | 26.5 (35 %) | 0.679 (at 192 MHz) | 0.036 | 47 of 47 | pass, bitstream written |
+| 3d3010a, the final top with `rev1_core`, old pins | 10,060 (31 %) | 11,738 (18 %) | 10.5 (14 %) | 1.592 | 0.017 | 47 of 47 | pass |
 | 58b46cf, interim core | 2,595 (8 %) | 4,194 (6 %) | 2 | 1.645 | 0.036 | 47 of 47 | pass |
 | fbf6670, interim core, `WITH_EMU` 1 | 2,991 (9 %) | 4,841 (7 %) | 18 | 0.697 (at 192 MHz) | 0.036 | 47 of 47 | pass |
 

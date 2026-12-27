@@ -4,72 +4,65 @@ The desktop session owns this file. These are Vivado 2025.2 estimates, not
 measurements, and they cover **the FPGA only**: not the headstages, the ESP module, the
 PSRAM, the card, the sensors or the losses in the regulators.
 
-Design: the final board top with `rev1_core`, commit 3d3010a, `WITH_EMU` 0, 96 MHz,
-placed and routed.
+Design: the final board top with `rev1_core`, commit ffc3d07, `WITH_EMU` 0, 96 MHz,
+unused headstage ports switched off, placed and routed.
+
+**In short: about 0.4 W in normal use, 0.7 W with the worst chip at its hottest.** Before
+the unused ports were switched off it was about 0.7 W and 1.0 W.
 
 ## For the layout: what the supplies must deliver
 
-| Rail | Typical part, 25 C room | **Worst part, 100 C chip** |
+| Rail | Typical part, 25 C room, one port in use | **Worst part, 100 C chip: size for this** |
 |---|---|---|
-| **1.0 V core** (VCCINT + VCCBRAM) | 0.125 A | **0.41 A** (0.30 A of it leakage) |
-| 1.8 V (VCCAUX + VCCADC) | 0.098 A | 0.15 A |
-| 2.5 V (headstage LVDS) | 0.180 A | 0.18 A |
-| 3.3 V (FPGA pins only) | 0.003 A | 0.005 A |
-| **Total power** | **0.76 W** | **1.07 W** |
+| **1.0 V core** (VCCINT + VCCBRAM) | 0.075 A | **0.41 A** (0.30 A of it leakage) |
+| 1.8 V (VCCAUX + VCCADC) | 0.098 A | **0.15 A** |
+| 2.5 V (headstage LVDS) | 0.055 A | **0.18 A** |
+| 3.3 V (FPGA pins only) | 0.001 A | 0.005 A |
 
+- **The right column has all four ports on**, on purpose: that is how they are while the
+  chip is in reset, and with the top's parameter `AFE_OFF` = 0. The saving is battery life
+  and heat, not a smaller regulator. In normal use the worst part takes 0.36 A, 0.15 A and
+  0.057 A.
 - The 1.0 V figure has to be the worst case: leakage grows steeply with temperature and
   differs from chip to chip, and the regulator must also carry the start-up surge. Take
   a comfortable margin on top.
-- The 3.3 V figure is only what Vivado charges for the FPGA's own output stages with its
-  guess at the pins' activity. Everything else on that rail is far larger.
-- Vivado calls this "low confidence" because it guesses how often signals switch. The
-  leakage, the LVDS pads and the clock generator do not depend on that guess.
+- The 3.3 V figure is only what Vivado charges for the FPGA's own output stages. Everything
+  else on that rail is far larger.
 
-Where the typical 0.76 W goes: pads 0.47 W, the clock generator 0.10 W, leakage 0.08 W,
-and everything the design computes about 0.11 W. The complete core adds 0.07 W to the
-interim one.
+## Where the numbers come from
 
-## With real switching activity
+Vivado either guesses how often signals switch or takes it from a simulation
+(`fpga/vivado/power_rev1.tcl`). The left column and the 0.4 W are from a simulation: the
+board top in its own testbench, one headstage raw at 7.8 kS/s for about half of a 2 ms
+window, PSRAM and ESP bus running, card and sensors idle. Vivado rates that "medium". The
+right column is Vivado's guess, which is higher for the logic, on 3d3010a with all ports on.
 
-`fpga/vivado/power_rev1.tcl` records in simulation how often signals switch, instead of
-letting Vivado guess. So far this was done on the **interim** core (58b46cf): the board
-top in its own testbench, one headstage streaming raw at 7.8 kS/s to the ESP bus at
-8 MHz. Vivado then rates the result "medium".
-
-| Total, typical part | |
-|---|---|
-| Vivado's guess | 0.687 W |
-| Recorded, streaming | **0.660 W** |
-| Recorded, idle | 0.657 W |
-
-Streaming or not makes 3 mW of difference in the FPGA. The logic draws less than the
-guess (VCCINT 0.031 A instead of 0.054 A, typical), and what remains is constant:
-LVDS pads, clock generator, leakage. Only 1,230 of 8,616 nets could be matched by
-name, but all the pins and clocks were among them.
-
-## What stands out: the LVDS outputs
-
-Two thirds of the typical figure is the twelve LVDS output pairs to the four
-headstage ports. An LVDS driver draws the same current whether or not its signal
-moves, and all twelve are on although only one port is used at a time.
-
-Trial on the interim core, with the three unselected ports switched to high impedance
-(`OBUFTDS`), everything else unchanged:
-
-| | All four ports driven | One port driven |
+| Total | Typical part | Worst part, 100 C |
 |---|---|---|
-| Total, typical | 0.687 W | **0.376 W** |
-| Total, worst case | 0.995 W | **0.684 W** |
-| VCCO 2.5 V | 0.180 A | 0.055 A |
+| All four ports driven, guess (3d3010a) | 0.759 W | 1.068 W |
+| One port driven, guess (ffc3d07) | 0.505 W | 0.814 W |
+| **One port driven, recorded (ffc3d07)** | **0.393 W** | **0.703 W** |
 
-That is 0.31 W less on paper. **Nothing has been changed; this is a decision for
-the owner**, for two reasons:
+- The guess for ffc3d07 is too high: Vivado does not know that three ports stay off, and
+  apparently counts them as on part of the time (2.5 V at 0.078 A, not 0.055 A).
+- 4,042 of 29,847 nets were matched by name; the rest is estimated from them.
+- Of the typical 0.39 W, pads take 0.15 W, the clock generator 0.10 W, leakage 0.08 W and
+  everything the design computes 0.06 W. Streaming or idle made 3 mW of difference on
+  the interim core.
+- Card and sensors at work are not in it. Recording the core's own scenarios, which use
+  them, is too slow to finish. Their pins are few and slow.
 
-- A headstage that is plugged in but not selected would then see floating inputs
-  on chip select and clock. It is only clean for ports with nothing plugged in.
-- For exactly those ports the saving may be smaller than shown. Vivado assumes
-  each pair ends in its 100 ohm resistor, which sits on the headstage. Without
-  one the driver behaves differently, and only a measurement will tell.
+## The LVDS outputs
+
+An LVDS driver draws the same current whether or not its signal moves. With all twelve
+pairs on they were most of the total, so the owner decided to switch off the ports that
+are not in use. On paper that saves **0.31 W** (trial on the interim core: 0.687 W to
+0.376 W, everything else unchanged).
+
+- The real saving may be smaller for a port with nothing plugged in. Vivado assumes each
+  pair ends in its 100 ohm resistor, which sits on the headstage. Only a measurement will
+  tell.
+- A headstage on a port that is off sees open lines; `BRINGUP.md` step 4 says what follows.
 
 ## Tried and not worth it
 
@@ -78,7 +71,6 @@ Running the clock generator's oscillator at its lowest legal speed (600 instead 
 
 ## Still to do
 
-- `power_rev1.tcl` on the final core.
 - A measurement on the first board.
 
 To repeat it: `build_rev1.tcl` writes `power_typ.rpt` and `power_max.rpt` into

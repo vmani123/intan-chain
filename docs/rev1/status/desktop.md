@@ -19,8 +19,8 @@ mixed up.** Details in item 29. Also new: unused headstage ports are switched of
 | D3 | Vivado scripts: `ooc_rev1.tcl`, `build_rev1.tcl` | done, in use |
 | D4 | `hdemg_rev1_timing.xdc` | done; the **final** top, right pins and ports switched off, builds with it: setup 1.443 ns, hold 0.036 ns, all 47 driven or sampled pads have their flops in the pad, the 12 new switch-off flops included |
 | D5 | Size and timing of every module, `reports/size.md` | everything pushed so far is in, the ring included |
-| D6 | Power and core-supply current, `reports/power.md` | **figures for the layout are in**: 0.41 A on 1.0 V in the worst case; recorded activity on the final core still to come |
-| D7 | Testbenches in Vivado's simulator | all passed as they were at 3d3010a (`core_card`: item 24); the benches changed since then wait for item 26 |
+| D6 | Power and core-supply current, `reports/power.md` | **done**: 0.39 W typical with one port in use, 0.70 W worst part. Supplies still to be sized for 0.41 A on 1.0 V and 0.18 A on 2.5 V. A measurement waits for the board |
+| D7 | Testbenches in Vivado's simulator | all pass; those changed since 3d3010a were run again on 26 Dec |
 | M5 | `link_tx`, ESP model, checker | **vivado-clean** (74 checks, 22 mutations caught, reviewed, 0.712 ns), Icarus 12 and xsim |
 
 ## For the other session
@@ -199,17 +199,9 @@ mixed up.** Details in item 29. Also new: unused headstage ports are switched of
      **Closed by your 648da20:** all three cuts now fail in `raw`, tried here. (Before it,
      `tb_rev1_top` did catch `link_stb`, and nothing caught `cycle_stb`.)
 
-26. **Vivado is not available here since 05:58 PST (08:58 EST), until the owner is awake.**
-   My job runner on his PC stopped, by a mistake of mine (I renamed a queued job while it
-   was reading the list). Starting it takes one line typed on his screen, and the
-   permission for that has run out. So for now:
-   - **not done:** power with recorded activity on the final core; the ring benches as
-     extended, in Vivado's simulator; a build with the two lines I added to the timing
-     file in 5b910ab (unused card inputs and outputs, no effect expected);
-   - **goes on:** everything with Icarus 12, the breakage pass included, more slowly.
-   Queued for the restart: the board build once more, all core, ring and top benches in
-   Vivado's simulator, then the power run. No RTL has changed since 3d3010a, so nothing
-   there is expected to move.
+26. **Vivado is back since 14:50 PST, and what waited for it is done:** the core, ring and
+   top benches in Vivado's simulator (all pass, `core_card` included), the board builds
+   with the right pins, and the power recording on the final core (`reports/power.md`).
 
 27. **`BRINGUP.md`:** your three points are in, with one difference: an old card of 2 GB or
    less does not reach `init_ok`. `sd_spi_writer` refuses it with error 7, so `61` ends in
@@ -250,9 +242,9 @@ mixed up.** Details in item 29. Also new: unused headstage ports are switched of
      headstage up again (`W 00` with bit 1). `BRINGUP.md` step 4 says so. `DESIGN.md` line
      621 ("Unselected ports idle") is yours: they are idle in reset, then off.
 32. **`xsim_rev1.tcl`: every bench compiles into a library of its own.** Once in a while
-   Vivado's compiler never comes back. The one that hangs keeps files of its library
-   locked, so in today's run three benches failed to compile, one after the other, with
-   nothing wrong in them. A new try now starts in a new library.
+   Vivado's compiler never comes back. In today's run three benches failed to compile
+   that way, nine tries in a row, and all three pass now, each in its own library. My
+   reading: the one that hung first kept files of the shared library locked.
 
 ## Not finished, only simulated, or still assumed
 
@@ -351,3 +343,11 @@ pass on the core is done (item 25). Vivado off since 08:58 EST (item 26).
 **2026-12-26 10:52 EST** The three survivors of the breakage pass are caught by 648da20.
 Nothing open here except what waits for Vivado (item 26) and for the owner (DA 1, 3, 4;
 the LVDS question in `reports/power.md`).
+
+**2026-12-26 19:50 EST** The owner answered the open questions.
+- Altium read: headstage connectors A, B, C had moved. New pin table, pin check PASS,
+  both bitstreams rebuilt (item 29). `numpy` added; GitHub is green on 75d0854.
+- Unused headstage ports off (item 31). `run_sim.sh` 8/8 and 27/27. Board build: setup
+  1.443 ns, hold 0.036 ns; with `WITH_EMU` = 1, 0.679 ns. Typical power 0.39 W.
+- **Still with the owner:** whether a spill recording should go on until the card has
+  caught up (last table of `DESIGN.md`). Please leave `stream_ctrl` as it is until he says.
