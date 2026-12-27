@@ -349,5 +349,8 @@ the LVDS question in `reports/power.md`).
   both bitstreams rebuilt (item 29). `numpy` added; GitHub is green on 75d0854.
 - Unused headstage ports off (item 31). `run_sim.sh` 8/8 and 27/27. Board build: setup
   1.443 ns, hold 0.036 ns; with `WITH_EMU` = 1, 0.679 ns. Typical power 0.39 W.
-- **Still with the owner:** whether a spill recording should go on until the card has
-  caught up (last table of `DESIGN.md`). Please leave `stream_ctrl` as it is until he says.
+- **Card, the owner's rule (26 Dec, 18:19 PST):** either the card does not matter and
+  nothing need be on it, or it matters and must be kept complete. My reading: that is
+  `sd_mode` 0 and `sd_mode` 1 (record everything), which exist, so **`stream_ctrl` needs
+  no change**. Spill (`sd_mode` 2) does not meet the rule; firmware and PC software
+  should offer 0 and 1 and leave 2 alone.
