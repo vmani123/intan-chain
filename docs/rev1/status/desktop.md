@@ -370,5 +370,8 @@ the LVDS question in `reports/power.md`).
 inverted in the top; `project_rev1.tcl` for the Vivado window. Icarus 12: `run_sim.sh`
 8/8 and all 27 Rev1 manifests. Four deliberate faults in the inversion (one output, one
 input, the reset value, the power-up value) are each caught by `tb_rev1_top`.
-**Not run yet in Vivado:** `pincheck_rev1.tcl`, `build_rev1.tcl`, `project_rev1.tcl`. The
-committed `hdemg_rev1_pincheck_result.txt` is still the one for the old pins.
+In Vivado 2025.2 on 76ba9b8: `pincheck_rev1.tcl` PASS on all four questions, 0 DRC
+messages, 15 notes (the crossed pairs); `build_rev1.tcl` PASS, setup 1.479 ns, hold
+0.036 ns, 10,076 LUTs (31 %); `project_rev1.tcl` creates, elaborates, synthesises and
+reopens (0 errors, 0 critical warnings, 38 warnings not read one by one). The pin table was
+compared again with the pads of the 411e2c4 board file: 126 of 126. Nothing has met hardware.

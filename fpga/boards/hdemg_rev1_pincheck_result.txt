@@ -1,5 +1,5 @@
 HD-EMG Rev1 pin check
-  Vivado 2025.2, part xc7s50csga324-2, 2026-12-26 16:00
+  Vivado 2025.2, part xc7s50csga324-2, 2026-12-27 23:18
   constraints: fpga/boards/hdemg_rev1_pins.xdc
   pin map:     fpga/boards/hdemg_rev1_pinmap.csv (126 nets, 110 ports)
 
@@ -10,51 +10,66 @@ HD-EMG Rev1 pin check
 
 RESULT: PASS -- Vivado accepts every pin assignment.
 
-Notes (0):
+Notes (15):
+  - CS_A: plus and minus are crossed on the board, inverted in the RTL
+  - MISO1_A: plus and minus are crossed on the board, inverted in the RTL
+  - MISO2_A: plus and minus are crossed on the board, inverted in the RTL
+  - MOSI_A: plus and minus are crossed on the board, inverted in the RTL
+  - SCLK_A: plus and minus are crossed on the board, inverted in the RTL
+  - CS_B: plus and minus are crossed on the board, inverted in the RTL
+  - MISO1_B: plus and minus are crossed on the board, inverted in the RTL
+  - MISO2_B: plus and minus are crossed on the board, inverted in the RTL
+  - MOSI_B: plus and minus are crossed on the board, inverted in the RTL
+  - SCLK_B: plus and minus are crossed on the board, inverted in the RTL
+  - CS_C: plus and minus are crossed on the board, inverted in the RTL
+  - MISO1_C: plus and minus are crossed on the board, inverted in the RTL
+  - MISO2_C: plus and minus are crossed on the board, inverted in the RTL
+  - MOSI_C: plus and minus are crossed on the board, inverted in the RTL
+  - SCLK_C: plus and minus are crossed on the board, inverted in the RTL
 
 DRC messages, all severities (0):
 
 net                      port             ball pin function (Vivado)            bnk standard  result
-CS_A_N                   afe_csn_n[0]     M2   IO_L7N_T1_34                     34  LVDS_25   ok
-CS_A_P                   afe_csn_p[0]     M3   IO_L7P_T1_34                     34  LVDS_25   ok
-MISO1_A_N                afe_miso1_n[0]   N4   IO_L10N_T1_34                    34  LVDS_25   ok
-MISO1_A_P                afe_miso1_p[0]   N5   IO_L10P_T1_34                    34  LVDS_25   ok
-MISO2_A_N                afe_miso2_n[0]   P1   IO_L11N_T1_SRCC_34               34  LVDS_25   ok
-MISO2_A_P                afe_miso2_p[0]   P2   IO_L11P_T1_SRCC_34               34  LVDS_25   ok
-MOSI_A_N                 afe_mosi_n[0]    N2   IO_L9N_T1_DQS_34                 34  LVDS_25   ok
-MOSI_A_P                 afe_mosi_p[0]    N3   IO_L9P_T1_DQS_34                 34  LVDS_25   ok
-SCLK_A_N                 afe_sclk_n[0]    N1   IO_L8N_T1_34                     34  LVDS_25   ok
-SCLK_A_P                 afe_sclk_p[0]    M1   IO_L8P_T1_34                     34  LVDS_25   ok
-CS_B_N                   afe_csn_n[1]     R1   IO_L12N_T1_MRCC_34               34  LVDS_25   ok
-CS_B_P                   afe_csn_p[1]     R2   IO_L12P_T1_MRCC_34               34  LVDS_25   ok
-MISO1_B_N                afe_miso1_n[1]   U2   IO_L15N_T2_DQS_34                34  LVDS_25   ok
-MISO1_B_P                afe_miso1_p[1]   U3   IO_L15P_T2_DQS_34                34  LVDS_25   ok
-MISO2_B_N                afe_miso2_n[1]   V2   IO_L16N_T2_34                    34  LVDS_25   ok
-MISO2_B_P                afe_miso2_p[1]   V3   IO_L16P_T2_34                    34  LVDS_25   ok
-MOSI_B_N                 afe_mosi_n[1]    U1   IO_L14N_T2_SRCC_34               34  LVDS_25   ok
-MOSI_B_P                 afe_mosi_p[1]    T1   IO_L14P_T2_SRCC_34               34  LVDS_25   ok
-SCLK_B_N                 afe_sclk_n[1]    T2   IO_L13N_T2_MRCC_34               34  LVDS_25   ok
-SCLK_B_P                 afe_sclk_p[1]    R3   IO_L13P_T2_MRCC_34               34  LVDS_25   ok
-CS_C_N                   afe_csn_n[2]     L4   IO_L1N_T0_34                     34  LVDS_25   ok
-CS_C_P                   afe_csn_p[2]     K4   IO_L1P_T0_34                     34  LVDS_25   ok
-MISO1_C_N                afe_miso1_n[2]   L6   IO_L4N_T0_34                     34  LVDS_25   ok
-MISO1_C_P                afe_miso1_p[2]   K6   IO_L4P_T0_34                     34  LVDS_25   ok
-MISO2_C_N                afe_miso2_n[2]   M4   IO_L5N_T0_34                     34  LVDS_25   ok
-MISO2_C_P                afe_miso2_p[2]   L5   IO_L5P_T0_34                     34  LVDS_25   ok
-MOSI_C_N                 afe_mosi_n[2]    L1   IO_L3N_T0_DQS_34                 34  LVDS_25   ok
-MOSI_C_P                 afe_mosi_p[2]    K1   IO_L3P_T0_DQS_34                 34  LVDS_25   ok
-SCLK_C_N                 afe_sclk_n[2]    K2   IO_L2N_T0_34                     34  LVDS_25   ok
-SCLK_C_P                 afe_sclk_p[2]    K3   IO_L2P_T0_34                     34  LVDS_25   ok
+CS_A_N                   afe_csn_p[0]     M3   IO_L7P_T1_34                     34  LVDS_25   ok
+CS_A_P                   afe_csn_n[0]     M2   IO_L7N_T1_34                     34  LVDS_25   ok
+MISO1_A_N                afe_miso1_p[0]   N5   IO_L10P_T1_34                    34  LVDS_25   ok
+MISO1_A_P                afe_miso1_n[0]   N4   IO_L10N_T1_34                    34  LVDS_25   ok
+MISO2_A_N                afe_miso2_p[0]   P2   IO_L11P_T1_SRCC_34               34  LVDS_25   ok
+MISO2_A_P                afe_miso2_n[0]   P1   IO_L11N_T1_SRCC_34               34  LVDS_25   ok
+MOSI_A_N                 afe_mosi_p[0]    N3   IO_L9P_T1_DQS_34                 34  LVDS_25   ok
+MOSI_A_P                 afe_mosi_n[0]    N2   IO_L9N_T1_DQS_34                 34  LVDS_25   ok
+SCLK_A_N                 afe_sclk_p[0]    M1   IO_L8P_T1_34                     34  LVDS_25   ok
+SCLK_A_P                 afe_sclk_n[0]    N1   IO_L8N_T1_34                     34  LVDS_25   ok
+CS_B_N                   afe_csn_p[1]     R2   IO_L12P_T1_MRCC_34               34  LVDS_25   ok
+CS_B_P                   afe_csn_n[1]     R1   IO_L12N_T1_MRCC_34               34  LVDS_25   ok
+MISO1_B_N                afe_miso1_p[1]   U3   IO_L15P_T2_DQS_34                34  LVDS_25   ok
+MISO1_B_P                afe_miso1_n[1]   U2   IO_L15N_T2_DQS_34                34  LVDS_25   ok
+MISO2_B_N                afe_miso2_p[1]   V3   IO_L16P_T2_34                    34  LVDS_25   ok
+MISO2_B_P                afe_miso2_n[1]   V2   IO_L16N_T2_34                    34  LVDS_25   ok
+MOSI_B_N                 afe_mosi_p[1]    T1   IO_L14P_T2_SRCC_34               34  LVDS_25   ok
+MOSI_B_P                 afe_mosi_n[1]    U1   IO_L14N_T2_SRCC_34               34  LVDS_25   ok
+SCLK_B_N                 afe_sclk_p[1]    R3   IO_L13P_T2_MRCC_34               34  LVDS_25   ok
+SCLK_B_P                 afe_sclk_n[1]    T2   IO_L13N_T2_MRCC_34               34  LVDS_25   ok
+CS_C_N                   afe_csn_p[2]     K4   IO_L1P_T0_34                     34  LVDS_25   ok
+CS_C_P                   afe_csn_n[2]     L4   IO_L1N_T0_34                     34  LVDS_25   ok
+MISO1_C_N                afe_miso1_p[2]   K6   IO_L4P_T0_34                     34  LVDS_25   ok
+MISO1_C_P                afe_miso1_n[2]   L6   IO_L4N_T0_34                     34  LVDS_25   ok
+MISO2_C_N                afe_miso2_p[2]   L5   IO_L5P_T0_34                     34  LVDS_25   ok
+MISO2_C_P                afe_miso2_n[2]   M4   IO_L5N_T0_34                     34  LVDS_25   ok
+MOSI_C_N                 afe_mosi_p[2]    K1   IO_L3P_T0_DQS_34                 34  LVDS_25   ok
+MOSI_C_P                 afe_mosi_n[2]    L1   IO_L3N_T0_DQS_34                 34  LVDS_25   ok
+SCLK_C_N                 afe_sclk_p[2]    K3   IO_L2P_T0_34                     34  LVDS_25   ok
+SCLK_C_P                 afe_sclk_n[2]    K2   IO_L2N_T0_34                     34  LVDS_25   ok
 CS_D_N                   afe_csn_n[3]     V4   IO_L17N_T2_34                    34  LVDS_25   ok
 CS_D_P                   afe_csn_p[3]     V5   IO_L17P_T2_34                    34  LVDS_25   ok
-MISO1_D_N                afe_miso1_n[3]   T4   IO_L21N_T3_DQS_34                34  LVDS_25   ok
-MISO1_D_P                afe_miso1_p[3]   R5   IO_L21P_T3_DQS_34                34  LVDS_25   ok
-MISO2_D_N                afe_miso2_n[3]   T5   IO_L22N_T3_34                    34  LVDS_25   ok
-MISO2_D_P                afe_miso2_p[3]   T6   IO_L22P_T3_34                    34  LVDS_25   ok
-MOSI_D_N                 afe_mosi_n[3]    V6   IO_L20N_T3_34                    34  LVDS_25   ok
-MOSI_D_P                 afe_mosi_p[3]    V7   IO_L20P_T3_34                    34  LVDS_25   ok
-SCLK_D_N                 afe_sclk_n[3]    T3   IO_L18N_T2_34                    34  LVDS_25   ok
-SCLK_D_P                 afe_sclk_p[3]    R4   IO_L18P_T2_34                    34  LVDS_25   ok
+MISO1_D_N                afe_miso1_n[3]   V6   IO_L20N_T3_34                    34  LVDS_25   ok
+MISO1_D_P                afe_miso1_p[3]   V7   IO_L20P_T3_34                    34  LVDS_25   ok
+MISO2_D_N                afe_miso2_n[3]   T3   IO_L18N_T2_34                    34  LVDS_25   ok
+MISO2_D_P                afe_miso2_p[3]   R4   IO_L18P_T2_34                    34  LVDS_25   ok
+MOSI_D_N                 afe_mosi_n[3]    T4   IO_L21N_T3_DQS_34                34  LVDS_25   ok
+MOSI_D_P                 afe_mosi_p[3]    R5   IO_L21P_T3_DQS_34                34  LVDS_25   ok
+SCLK_D_N                 afe_sclk_n[3]    T5   IO_L22N_T3_34                    34  LVDS_25   ok
+SCLK_D_P                 afe_sclk_p[3]    T6   IO_L22P_T3_34                    34  LVDS_25   ok
 CLK_100M                 clk_100m         F14  IO_L13P_T2_MRCC_15               15  LVCMOS33  ok
 FPGA_DONE                                 V8   DONE_0                           0             ok
 FPGA_INIT_B                               U8   INIT_B_0                         0             ok
