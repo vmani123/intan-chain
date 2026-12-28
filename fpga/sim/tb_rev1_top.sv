@@ -75,12 +75,26 @@ module tb_rev1_top;
     reg        uart_line = 1'b1;
     reg        sel_emu  = 1'b0;            // step (i): talk to the second board
 
+    // The board between the FPGA's pins (d_...) and the cable (w_...): some
+    // pairs have plus and minus crossed. Swapped here as wires, as on the board.
+`include "afe_polarity.svh"
+    wire [3:0]  d_csn_p, d_csn_n, d_sclk_p, d_sclk_n, d_mosi_p, d_mosi_n;
+    wire [3:0]  d_miso1_p, d_miso1_n, d_miso2_p, d_miso2_n;
+
     // As the headstage cable has them (w_...): z where the driver is off. The
     // checks below read an open line as idle, so "idle" means "nothing moves"
     // whether the port is driven or off; port_on and port_off tell the two apart.
     wire [3:0]  w_csn_p, w_csn_n, w_sclk_p, w_sclk_n, w_mosi_p, w_mosi_n;
     wire [3:0]  csn_p, csn_n, sclk_p, sclk_n, mosi_p, mosi_n;
+    wire [3:0]  miso1_p, miso2_p;
     wire [3:0]  port_on, port_off;           // all six lines driven / all six open
+    for (genvar k = 0; k < 4; k++) begin : g_board
+        assign {w_csn_p[k],  w_csn_n[k]}  = AFE_INV_CSN[k]  ? {d_csn_n[k],  d_csn_p[k]}  : {d_csn_p[k],  d_csn_n[k]};
+        assign {w_sclk_p[k], w_sclk_n[k]} = AFE_INV_SCLK[k] ? {d_sclk_n[k], d_sclk_p[k]} : {d_sclk_p[k], d_sclk_n[k]};
+        assign {w_mosi_p[k], w_mosi_n[k]} = AFE_INV_MOSI[k] ? {d_mosi_n[k], d_mosi_p[k]} : {d_mosi_p[k], d_mosi_n[k]};
+        assign {d_miso1_p[k], d_miso1_n[k]} = AFE_INV_MISO1[k] ? {~miso1_p[k], miso1_p[k]} : {miso1_p[k], ~miso1_p[k]};
+        assign {d_miso2_p[k], d_miso2_n[k]} = AFE_INV_MISO2[k] ? {~miso2_p[k], miso2_p[k]} : {miso2_p[k], ~miso2_p[k]};
+    end
     for (genvar k = 0; k < 4; k++) begin : g_line
         wire [5:0] w = {w_csn_p[k], w_csn_n[k], w_sclk_p[k], w_sclk_n[k], w_mosi_p[k], w_mosi_n[k]};
         assign csn_p[k]  = w_csn_p[k]  === 1'bz ? 1'b1 : w_csn_p[k];
@@ -92,7 +106,6 @@ module tb_rev1_top;
         assign port_off[k] = w === 6'bzzzzzz;
         assign port_on[k]  = (^w) !== 1'bx;
     end
-    wire [3:0]  miso1_p, miso2_p;
     wire        qspi_sclk, qspi_cs_n;
     wire [3:0]  qspi_dq, buf_io, sd_dat;
     wire        buf_clk, sd_clk, sd_cmd, imu_sync;
@@ -106,11 +119,11 @@ module tb_rev1_top;
 
     hdemg_rev1_top #(.BAUD(BAUD), .LED_SEC(LED_SEC)) dut (
         .clk_100m(clk_100m), .rst_btn(rst_btn),
-        .afe_csn_p(w_csn_p), .afe_csn_n(w_csn_n),
-        .afe_sclk_p(w_sclk_p), .afe_sclk_n(w_sclk_n),
-        .afe_mosi_p(w_mosi_p), .afe_mosi_n(w_mosi_n),
-        .afe_miso1_p(miso1_p), .afe_miso1_n(~miso1_p),
-        .afe_miso2_p(miso2_p), .afe_miso2_n(~miso2_p),
+        .afe_csn_p(d_csn_p), .afe_csn_n(d_csn_n),
+        .afe_sclk_p(d_sclk_p), .afe_sclk_n(d_sclk_n),
+        .afe_mosi_p(d_mosi_p), .afe_mosi_n(d_mosi_n),
+        .afe_miso1_p(d_miso1_p), .afe_miso1_n(d_miso1_n),
+        .afe_miso2_p(d_miso2_p), .afe_miso2_n(d_miso2_n),
         .conn_sel(conn_sel),
         .qspi_sclk(qspi_sclk), .qspi_cs_n(qspi_cs_n), .qspi_dq(qspi_dq),
         .esp_ready(esp_ready), .sdio_d(sdio_d),
@@ -1097,8 +1110,9 @@ module tb_rev1_top;
         run_and_check(2);
         chk(r_missing == 0 && r_frames_bad == 0 && r_data_bad == 0 && r_step_bad == 0,
             "emulator: all 128 channels");
-        chk(emu_port_edges == base_falls && ecsn_p === 4'bzzz1 && esclk_p === 4'bzzz0 &&
-            emosi_p === 4'bzzz0, "emulator: port A idle, the others off");
+        chk(emu_port_edges == base_falls && ecsn_p  === {3'bzzz, 1'b1 ^ AFE_INV_CSN[0]} &&
+            esclk_p === {3'bzzz, 1'b0 ^ AFE_INV_SCLK[0]} &&
+            emosi_p === {3'bzzz, 1'b0 ^ AFE_INV_MOSI[0]}, "emulator: port A idle, the others off");
 
         if ($test$plusargs("scan")) begin
             for (q = 0; q < 16; q = q + 1) begin

@@ -16,7 +16,9 @@
 #   2  CONSTRAINTS    Did every port get the ball and I/O standard asked for,
 #                     with no port left over and none missing?
 #   3  LVDS PAIRS     Is every _p/_n pair on the two halves of one true
-#                     differential pair, the right way round?
+#                     differential pair? A pair the board crosses (net _P on
+#                     the N half) is fine if the pin map marks it inverted:
+#                     the RTL then turns it round (afe_polarity.svh).
 #   4  IMPLEMENTATION Do placement, routing, DRC and the bitstream checks
 #                     accept it? This is where bank voltage conflicts, illegal
 #                     standards, clock pin routing and configuration pin
@@ -62,7 +64,8 @@ proc note {msg} {
 }
 
 # ---------------------------------------------------------------------------
-# The pin map: net, port, ball, pin_func, bank, iostandard. No quoted fields.
+# The pin map: net, port, ball, pin_func, bank, iostandard, inverted. No
+# quoted fields.
 # ---------------------------------------------------------------------------
 set rows {}
 set fh [open [file join $root fpga boards hdemg_rev1_pinmap.csv] r]
@@ -82,7 +85,7 @@ set synth_ok 1
 if {[catch {
     read_verilog -sv [file join $root fpga boards hdemg_rev1_pincheck_top.sv]
     read_xdc         [file join $root fpga boards hdemg_rev1_pins.xdc]
-    synth_design -top $top -part $part
+    synth_design -top $top -part $part -include_dirs [list [file join $root fpga rtl rev1]]
 } err]} {
     set synth_ok 0
     fail IMPLEMENTATION "synthesis did not complete: $err"
@@ -161,7 +164,7 @@ if {$synth_ok} {
     # Pin functions look like IO_L11P_T1_SRCC_34: pair 11, P half, bank 34.
     set n_pairs 0
     foreach r $rows {
-        lassign $r net port ball
+        lassign $r net port ball - - - inv
         if {![regexp {^(.*)_P$} $net -> stem]} continue
         incr n_pairs
         set nnet ${stem}_N
@@ -177,8 +180,12 @@ if {$synth_ok} {
             fail "LVDS PAIRS" "$stem: $fp / $fn are not both differential-capable pins"
         } elseif {$lp != $ln || $bp != $bn} {
             fail "LVDS PAIRS" "$stem: $fp and $fn are halves of different pairs"
-        } elseif {$hp ne "P" || $hn ne "N"} {
-            fail "LVDS PAIRS" "$stem: polarity is swapped (_P on $fp, _N on $fn)"
+        } elseif {$hp eq $hn} {
+            fail "LVDS PAIRS" "$stem: $fp and $fn are the same half"
+        } elseif {($hp eq "N") != ($inv eq "1")} {
+            fail "LVDS PAIRS" "$stem: _P on $fp, _N on $fn, but the pin map says inverted = '$inv'"
+        } elseif {$hp eq "N"} {
+            note "$stem: plus and minus are crossed on the board, inverted in the RTL"
         }
     }
     puts "PINCHECK $n_pairs differential pairs checked"

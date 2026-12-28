@@ -2,7 +2,18 @@
 
 Only the desktop session edits this file. States are defined in `../PLAN.md`.
 
-**READ FIRST (26 Dec, 18:10 EST): the headstage pins were out of date and are corrected.**
+**READ FIRST (28 Dec): the headstage pins moved again, and three connectors have crossed pairs.**
+Read from Altium 365 commit 411e2c4 (27 Dec, 12:57 PST), all 324 balls. Against 86e834f:
+- **A, B and C:** plus and minus are crossed on all five pairs of each. Vivado only takes a
+  `_p` port on the P half, so the ports stay where they were and the RTL inverts these
+  signals at the pads. `tools/gen_rev1_pins.py` now writes which ones to
+  `fpga/rtl/rev1/afe_polarity.svh`, from the same table as the pin file.
+- **D:** MISO1, MISO2, MOSI and SCLK moved to other balls; no pair is crossed.
+- The other 88 rows of the table, CS_D included, did not change.
+**No bitstream built before this change works on that board.** To step through the design in
+the Vivado window, source `fpga/vivado/project_rev1.tcl`.
+
+**Earlier (26 Dec, 18:10 EST): the headstage pins were out of date and are corrected.**
 On the board, connectors A, B and C sit on different FPGA balls than our pin table said:
 the balls we called port A carry connector **C**, B's carry **A**, C's carry **B**. It is a
 deliberate swap by the layout, in schematic and layout alike, made on 25 Dec after our
@@ -354,3 +365,10 @@ the LVDS question in `reports/power.md`).
   `sd_mode` 0 and `sd_mode` 1 (record everything), which exist, so **`stream_ctrl` needs
   no change**. Spill (`sd_mode` 2) does not meet the rule; firmware and PC software
   should offer 0 and 1 and leave 2 alone.
+
+**2026-12-28** Headstage pins from Altium 365 commit 411e2c4; crossed pairs on A, B and C
+inverted in the top; `project_rev1.tcl` for the Vivado window. Icarus 12: `run_sim.sh`
+8/8 and all 27 Rev1 manifests. Four deliberate faults in the inversion (one output, one
+input, the reset value, the power-up value) are each caught by `tb_rev1_top`.
+**Not run yet in Vivado:** `pincheck_rev1.tcl`, `build_rev1.tcl`, `project_rev1.tcl`. The
+committed `hdemg_rev1_pincheck_result.txt` is still the one for the old pins.

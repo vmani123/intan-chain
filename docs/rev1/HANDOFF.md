@@ -75,7 +75,8 @@ added since, so that check must be run again (desktop package DA).
 | `fpga/sim/rev1/*.f` for its testbenches | `fpga/sim/rev1/*.f` for its testbenches |
 | `fpga/sim/run_sim.sh`, `run_rev1_sim.sh`, `Makefile`, `tools/`, `fpga/boards/hdemg_rev1_netlist_additions.csv`, `hdemg_rev1_pincheck_top.sv` | `fpga/boards/hdemg_rev1_netlist_pins.csv` (a fresh export from Altium replaces it, package DA), `hdemg_rev1_pincheck_result.txt` (written by the Vivado pin check) |
 
-Generated files (`fpga/boards/hdemg_rev1_pins.xdc`, `hdemg_rev1_pinmap.csv`)
+Generated files (`fpga/boards/hdemg_rev1_pins.xdc`, `hdemg_rev1_pinmap.csv`,
+`fpga/rtl/rev1/afe_polarity.svh`)
 are never edited by hand by either session: change the netlist table and run
 `python3 tools/gen_rev1_pins.py`.
 

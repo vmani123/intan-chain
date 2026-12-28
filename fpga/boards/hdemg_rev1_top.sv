@@ -23,6 +23,13 @@
 //   without it synthesis or opt_design removes a flip-flop that has no load or
 //   holds a constant, and the build's pad check then fails.
 //
+// CROSSED HEADSTAGE PAIRS
+//   On some connectors the board swaps the plus and minus wires of a pair. The
+//   ports stay on the halves Vivado accepts, and afe_polarity.svh (generated
+//   with the pin file) says which signals to invert. Outputs are inverted
+//   before their pad flip-flop and inputs after it, so timing is unchanged.
+//   Everything on the core's side of the pads has its normal polarity.
+//
 // CLOCKS
 //   clk96  = u_mmcm CLKOUT0: everything.
 //   clk192 = u_mmcm CLKOUT1: the emulators, only with WITH_EMU = 1. Two
@@ -89,6 +96,8 @@ module hdemg_rev1_top #(
     output wire [2:0]  led,                        // high = lit
     inout  wire [25:0] gpio
 );
+
+`include "afe_polarity.svh"              // AFE_INV_*: pairs crossed on the board
 
     // ==================================================================
     // 1. CLOCK AND RESET (permanent)
@@ -288,8 +297,8 @@ module hdemg_rev1_top #(
         .p_sclk     (p_sclk),
         .p_mosi     (p_mosi),
         .p_off      (p_off),
-        .p_miso1    (pad_afe_miso1),
-        .p_miso2    (pad_afe_miso2),
+        .p_miso1    (pad_afe_miso1 ^ AFE_INV_MISO1),
+        .p_miso2    (pad_afe_miso2 ^ AFE_INV_MISO2),
         .active_port(core_active_port)
     );
 
@@ -297,9 +306,9 @@ module hdemg_rev1_top #(
     assign core_miso1 = loopback ? emu_miso1 : sel_miso1;
 
     // ---- output pad registers: initial value = reset value = idle ----
-    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_cs_n   = 4'hF;
-    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_sclk   = 4'h0;
-    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_mosi   = 4'h0;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_cs_n   = 4'hF ^ AFE_INV_CSN;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_sclk   = 4'h0 ^ AFE_INV_SCLK;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_mosi   = 4'h0 ^ AFE_INV_MOSI;
     // 1 = driver off. One flip-flop per pair, in its pad, or Vivado would route
     // one to three pads and the lines of a port would switch at different times.
     (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) reg [3:0] pad_afe_cs_t   = 4'h0;
@@ -328,9 +337,9 @@ module hdemg_rev1_top #(
 
     always @(posedge clk96 or negedge rst_n) begin
         if (!rst_n) begin
-            pad_afe_cs_n   <= 4'hF;
-            pad_afe_sclk   <= 4'h0;
-            pad_afe_mosi   <= 4'h0;
+            pad_afe_cs_n   <= 4'hF ^ AFE_INV_CSN;
+            pad_afe_sclk   <= 4'h0 ^ AFE_INV_SCLK;
+            pad_afe_mosi   <= 4'h0 ^ AFE_INV_MOSI;
             pad_afe_cs_t   <= 4'h0;        // in reset all four are driven, idle
             pad_afe_sclk_t <= 4'h0;
             pad_afe_mosi_t <= 4'h0;
@@ -355,9 +364,9 @@ module hdemg_rev1_top #(
             pad_imu_sync_t <= 1'b1;
             pad_uart_tx    <= 1'b1;
         end else begin
-            pad_afe_cs_n   <= p_cs_n;
-            pad_afe_sclk   <= p_sclk;
-            pad_afe_mosi   <= p_mosi;
+            pad_afe_cs_n   <= p_cs_n ^ AFE_INV_CSN;
+            pad_afe_sclk   <= p_sclk ^ AFE_INV_SCLK;
+            pad_afe_mosi   <= p_mosi ^ AFE_INV_MOSI;
             pad_afe_cs_t   <= AFE_OFF ? p_off : 4'h0;
             pad_afe_sclk_t <= AFE_OFF ? p_off : 4'h0;
             pad_afe_mosi_t <= AFE_OFF ? p_off : 4'h0;

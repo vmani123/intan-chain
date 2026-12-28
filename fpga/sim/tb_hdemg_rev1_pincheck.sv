@@ -30,11 +30,18 @@ module tb_hdemg_rev1_pincheck;
     wire [2:0]  led;
     wire [25:0] gpio;
 
+    // The checks look at the connector, where crossed pairs are straight again.
+`include "afe_polarity.svh"
+    wire [3:0]  d_csn_p, d_csn_n, d_sclk_p, d_sclk_n, d_mosi_p, d_mosi_n;
+    assign csn_p  = d_csn_p  ^ AFE_INV_CSN,  csn_n  = d_csn_n  ^ AFE_INV_CSN;
+    assign sclk_p = d_sclk_p ^ AFE_INV_SCLK, sclk_n = d_sclk_n ^ AFE_INV_SCLK;
+    assign mosi_p = d_mosi_p ^ AFE_INV_MOSI, mosi_n = d_mosi_n ^ AFE_INV_MOSI;
+
     hdemg_rev1_pincheck_top dut (
         .clk_100m(clk), .rst_btn(rst_btn),
-        .afe_csn_p(csn_p), .afe_csn_n(csn_n),
-        .afe_sclk_p(sclk_p), .afe_sclk_n(sclk_n),
-        .afe_mosi_p(mosi_p), .afe_mosi_n(mosi_n),
+        .afe_csn_p(d_csn_p), .afe_csn_n(d_csn_n),
+        .afe_sclk_p(d_sclk_p), .afe_sclk_n(d_sclk_n),
+        .afe_mosi_p(d_mosi_p), .afe_mosi_n(d_mosi_n),
         .afe_miso1_p(miso1), .afe_miso1_n(~miso1),
         .afe_miso2_p(miso2), .afe_miso2_n(~miso2),
         .conn_sel(conn_sel),

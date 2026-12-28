@@ -12,7 +12,8 @@
 // SAFE IF LOADED
 //   Nothing here drives a net that something else on the board can drive, and
 //   every output sits at its idle level:
-//     chip selects high, clocks low, MOSI low, UART TX idle high
+//     chip selects high, clocks low, MOSI low, UART TX idle high (headstage
+//     lines as the connector sees them: afe_polarity.svh lists crossed pairs)
 //     every shared or bidirectional pin high impedance
 //   Two LEDs show the clock is alive. The third is the parity of every input,
 //   which is only there so that no input buffer is optimised away.
@@ -109,12 +110,13 @@ module hdemg_rev1_pincheck_top (
     // ------------------------------------------------------------------
     // AFE: LVDS drivers at idle, LVDS receivers (termination set in the XDC)
     // ------------------------------------------------------------------
+`include "afe_polarity.svh"
     wire [3:0] miso1, miso2;
 
     for (genvar p = 0; p < 4; p++) begin : g_afe
-        OBUFDS u_csn  (.I(1'b1), .O(afe_csn_p[p]),  .OB(afe_csn_n[p]));
-        OBUFDS u_sclk (.I(1'b0), .O(afe_sclk_p[p]), .OB(afe_sclk_n[p]));
-        OBUFDS u_mosi (.I(1'b0), .O(afe_mosi_p[p]), .OB(afe_mosi_n[p]));
+        OBUFDS u_csn  (.I(1'b1 ^ AFE_INV_CSN[p]),  .O(afe_csn_p[p]),  .OB(afe_csn_n[p]));
+        OBUFDS u_sclk (.I(1'b0 ^ AFE_INV_SCLK[p]), .O(afe_sclk_p[p]), .OB(afe_sclk_n[p]));
+        OBUFDS u_mosi (.I(1'b0 ^ AFE_INV_MOSI[p]), .O(afe_mosi_p[p]), .OB(afe_mosi_n[p]));
         IBUFDS u_miso1 (.I(afe_miso1_p[p]), .IB(afe_miso1_n[p]), .O(miso1[p]));
         IBUFDS u_miso2 (.I(afe_miso2_p[p]), .IB(afe_miso2_n[p]), .O(miso2[p]));
     end

@@ -105,6 +105,7 @@ run_tb tb_headstage_arty_s7_25 \
 
 # The Rev1 board's pin-check top: every output idle, every shared pin released.
 run_tb tb_hdemg_rev1_pincheck \
+    -I fpga/rtl/rev1 \
     fpga/sim/tb_hdemg_rev1_pincheck.sv \
     fpga/sim/unisim_stubs.sv fpga/boards/hdemg_rev1_pincheck_top.sv
 
